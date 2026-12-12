@@ -32,11 +32,14 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 
 /**
- * Giữ màn hình luôn sáng (FLAG_KEEP_SCREEN_ON) và tự động giảm độ sáng khi rảnh
- * theo cấu hình dimAfterIdleSeconds & dimBrightnessLevel trong AppSettings.
+ * Giữ màn hình luôn sáng (FLAG_KEEP_SCREEN_ON) và tự giảm độ sáng khi rảnh.
+ * Reset lại bộ đếm mỗi khi ON_RESUME (khi chuyển từ app khác quay lại) để không bị màn hình xám.
  */
 @Composable
 fun KeepScreenOnContainer(
@@ -48,14 +51,39 @@ fun KeepScreenOnContainer(
 ) {
     val context = LocalContext.current
     val activity = context as? Activity
+    val lifecycleOwner = LocalLifecycleOwner.current
 
     var lastInteractionMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var isDimmed by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner, activity) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    lastInteractionMs = System.currentTimeMillis()
+                    isDimmed = false
+                }
+                Lifecycle.Event.ON_PAUSE -> {
+                    isDimmed = false
+                    activity?.window?.let { w ->
+                        val lp = w.attributes
+                        lp.screenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
+                        w.attributes = lp
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     DisposableEffect(activity, keepScreenOn) {
         val window = activity?.window
         if (window != null && keepScreenOn) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
         onDispose {
             window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
@@ -125,7 +153,7 @@ fun KeepScreenOnContainer(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .background(Color.Black.copy(alpha = 0.88f))
+                    .background(Color.Black.copy(alpha = 0.52f))
                     .pointerInput(Unit) {
                         detectTapGestures {
                             lastInteractionMs = System.currentTimeMillis()
@@ -138,12 +166,12 @@ fun KeepScreenOnContainer(
                     Icon(
                         imageVector = Icons.Default.BrightnessLow,
                         contentDescription = null,
-                        tint = Color(0xFF90CAF9)
+                        tint = Color.White.copy(alpha = 0.9f)
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Chế độ tiết kiệm pin — Chạm để sáng màn hình",
-                        color = Color(0xFFB0BEC5),
+                        text = "Chế độ tiết kiệm pin — Chạm để sáng lại",
+                        color = Color.White.copy(alpha = 0.9f),
                         fontSize = 14.sp
                     )
                 }

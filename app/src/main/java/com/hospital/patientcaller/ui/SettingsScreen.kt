@@ -1,5 +1,7 @@
 package com.hospital.patientcaller.ui
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -10,19 +12,22 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -30,6 +35,7 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -51,17 +57,26 @@ import kotlin.math.roundToInt
 fun SettingsScreen(
     initialSettings: AppSettings,
     bluetoothDevices: List<BluetoothAudioDevice>,
+    logCount: Int,
     onRefreshBluetooth: () -> Unit,
+    onOpenLogs: () -> Unit,
     onSave: (AppSettings) -> Unit,
     onResetDefaults: () -> Unit,
     onBack: () -> Unit
 ) {
+    BackHandler(onBack = onBack)
+
     var draft by remember(initialSettings) { mutableStateOf(initialSettings) }
 
     Scaffold(
+        containerColor = MedicalColors.Background,
         topBar = {
             TopAppBar(
-                title = { Text("Cấu hình hệ thống") },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MedicalColors.Surface,
+                    titleContentColor = MedicalColors.SlateText
+                ),
+                title = { Text("Cấu hình hệ thống", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
@@ -71,6 +86,12 @@ fun SettingsScreen(
                     }
                 },
                 actions = {
+                    IconButton(onClick = onOpenLogs) {
+                        Icon(
+                            imageVector = Icons.Default.BugReport,
+                            contentDescription = "Nhật ký chẩn đoán"
+                        )
+                    }
                     IconButton(onClick = {
                         onResetDefaults()
                         draft = AppSettings()
@@ -93,228 +114,248 @@ fun SettingsScreen(
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             // 1. Câu gọi & Lặp lại
-            SectionHeader("1. Câu gọi & Lặp lại")
+            SettingsCard(title = "1. Câu gọi & Lặp lại") {
+                OutlinedTextField(
+                    value = draft.prefixText,
+                    onValueChange = { draft = draft.copy(prefixText = it) },
+                    label = { Text("Câu mở đầu (Prefix)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
 
-            OutlinedTextField(
-                value = draft.prefixText,
-                onValueChange = { draft = draft.copy(prefixText = it) },
-                label = { Text("Câu mở đầu (Prefix)") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
-            )
+                OutlinedTextField(
+                    value = draft.suffixText,
+                    onValueChange = { draft = draft.copy(suffixText = it) },
+                    label = { Text("Câu kết thúc (Suffix)") },
+                    modifier = Modifier.fillMaxWidth(),
+                    singleLine = true
+                )
 
-            OutlinedTextField(
-                value = draft.suffixText,
-                onValueChange = { draft = draft.copy(suffixText = it) },
-                label = { Text("Câu kết thúc (Suffix)") },
-                modifier = Modifier.fillMaxWidth(),
-                singleLine = true
-            )
+                FloatSliderSetting(
+                    title = "Tốc độ đọc TTS",
+                    valueText = String.format("%.2fx", draft.ttsSpeechRate),
+                    value = draft.ttsSpeechRate,
+                    valueRange = 0.5f..2.0f,
+                    onValueChange = { draft = draft.copy(ttsSpeechRate = it) }
+                )
 
-            FloatSliderSetting(
-                title = "Tốc độ đọc TTS",
-                valueText = String.format("%.2fx", draft.ttsSpeechRate),
-                value = draft.ttsSpeechRate,
-                valueRange = 0.5f..2.0f,
-                onValueChange = { draft = draft.copy(ttsSpeechRate = it) }
-            )
+                FloatSliderSetting(
+                    title = "Cao độ giọng TTS (Pitch)",
+                    valueText = String.format("%.2f", draft.ttsPitch),
+                    value = draft.ttsPitch,
+                    valueRange = 0.5f..1.5f,
+                    onValueChange = { draft = draft.copy(ttsPitch = it) }
+                )
 
-            FloatSliderSetting(
-                title = "Cao độ giọng TTS (Pitch)",
-                valueText = String.format("%.2f", draft.ttsPitch),
-                value = draft.ttsPitch,
-                valueRange = 0.5f..1.5f,
-                onValueChange = { draft = draft.copy(ttsPitch = it) }
-            )
+                IntSliderSetting(
+                    title = "Số lần lặp lại",
+                    valueText = "${draft.repeatCount} lần",
+                    value = draft.repeatCount,
+                    valueRange = 1..5,
+                    onValueChange = { draft = draft.copy(repeatCount = it) }
+                )
 
-            IntSliderSetting(
-                title = "Số lần lặp lại",
-                valueText = "${draft.repeatCount} lần",
-                value = draft.repeatCount,
-                valueRange = 1..5,
-                onValueChange = { draft = draft.copy(repeatCount = it) }
-            )
+                LongSliderSetting(
+                    title = "Khoảng nghỉ giữa các lần lặp",
+                    valueText = "${draft.repeatIntervalMs} ms",
+                    value = draft.repeatIntervalMs,
+                    valueRange = 500L..5000L,
+                    step = 100L,
+                    onValueChange = { draft = draft.copy(repeatIntervalMs = it) }
+                )
 
-            LongSliderSetting(
-                title = "Khoảng nghỉ giữa các lần lặp",
-                valueText = "${draft.repeatIntervalMs} ms",
-                value = draft.repeatIntervalMs,
-                valueRange = 500L..5000L,
-                step = 100L,
-                onValueChange = { draft = draft.copy(repeatIntervalMs = it) }
-            )
+                LongSliderSetting(
+                    title = "Khoảng nghỉ ghép nối (Padding)",
+                    valueText = "${draft.splicePaddingMs} ms",
+                    value = draft.splicePaddingMs,
+                    valueRange = 0L..500L,
+                    step = 20L,
+                    onValueChange = { draft = draft.copy(splicePaddingMs = it) }
+                )
 
-            LongSliderSetting(
-                title = "Khoảng nghỉ ghép nối (Padding)",
-                valueText = "${draft.splicePaddingMs} ms",
-                value = draft.splicePaddingMs,
-                valueRange = 0L..500L,
-                step = 20L,
-                onValueChange = { draft = draft.copy(splicePaddingMs = it) }
-            )
-
-            HorizontalDivider()
-
-            // 2. Âm thanh, Khử nhiễu & Limiter (DSP)
-            SectionHeader("2. Âm thanh, Khử nhiễu & Limiter (DSP)")
-
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text("Loa Bluetooth ưu tiên", fontWeight = FontWeight.Medium)
-                OutlinedButton(onClick = onRefreshBluetooth) {
-                    Text("Quét lại")
-                }
+                LongSliderSetting(
+                    title = "Khoảng im lặng mở đầu Bluetooth (Lead-in)",
+                    valueText = "${draft.leadInSilenceMs} ms",
+                    value = draft.leadInSilenceMs,
+                    valueRange = 0L..1000L,
+                    step = 50L,
+                    onValueChange = { draft = draft.copy(leadInSilenceMs = it) }
+                )
             }
 
-            if (bluetoothDevices.isEmpty()) {
-                Text(
-                    text = "Chưa phát hiện loa Bluetooth A2DP/BLE đang kết nối.",
-                    fontSize = 13.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            } else {
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
+            // 2. Âm thanh, Khử nhiễu & Limiter (DSP)
+            SettingsCard(title = "2. Âm thanh, Khử nhiễu & Limiter (DSP)") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    FilterChip(
-                        selected = draft.preferredBluetoothAddress.isBlank(),
-                        onClick = { draft = draft.copy(preferredBluetoothAddress = "") },
-                        label = { Text("Tự động (Loa đầu tiên)") }
+                    Text("Loa Bluetooth ưu tiên", fontWeight = FontWeight.Medium)
+                    OutlinedButton(onClick = onRefreshBluetooth) {
+                        Text("Quét lại")
+                    }
+                }
+
+                if (bluetoothDevices.isEmpty()) {
+                    Text(
+                        text = "Chưa phát hiện loa Bluetooth A2DP/BLE đang kết nối.",
+                        fontSize = 13.sp,
+                        color = MedicalColors.SlateMuted
                     )
-                    bluetoothDevices.forEach { device ->
+                } else {
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
                         FilterChip(
-                            selected = draft.preferredBluetoothAddress == device.address,
-                            onClick = { draft = draft.copy(preferredBluetoothAddress = device.address) },
-                            label = { Text("${device.name} (${device.typeLabel})") }
+                            selected = draft.preferredBluetoothAddress.isBlank(),
+                            onClick = { draft = draft.copy(preferredBluetoothAddress = "") },
+                            label = { Text("Tự động (Loa đầu tiên)") }
+                        )
+                        bluetoothDevices.forEach { device ->
+                            FilterChip(
+                                selected = draft.preferredBluetoothAddress == device.address,
+                                onClick = { draft = draft.copy(preferredBluetoothAddress = device.address) },
+                                label = { Text("${device.name} (${device.typeLabel})") }
+                            )
+                        }
+                    }
+                }
+
+                SwitchSetting(
+                    title = "Khử nhiễu phần cứng (NoiseSuppressor)",
+                    checked = draft.enableHardwareNoiseSuppressor,
+                    onCheckedChange = { draft = draft.copy(enableHardwareNoiseSuppressor = it) }
+                )
+
+                SwitchSetting(
+                    title = "Khử tiếng vọng (Echo Canceler)",
+                    checked = draft.enableEchoCanceler,
+                    onCheckedChange = { draft = draft.copy(enableEchoCanceler = it) }
+                )
+
+                Text("Mức độ khử nhiễu phần mềm (HPF + Noise Gate)", fontWeight = FontWeight.Medium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    NoiseReductionLevel.entries.forEach { level ->
+                        FilterChip(
+                            selected = draft.noiseReductionLevel == level,
+                            onClick = { draft = draft.copy(noiseReductionLevel = level) },
+                            label = { Text(level.label) }
                         )
                     }
                 }
+
+                FloatSliderSetting(
+                    title = "Hệ số kích âm Micro (Gain)",
+                    valueText = String.format("%.1fx", draft.micGainFactor),
+                    value = draft.micGainFactor,
+                    valueRange = 1.0f..6.0f,
+                    onValueChange = { draft = draft.copy(micGainFactor = it) }
+                )
+
+                FloatSliderSetting(
+                    title = "Mức cân bằng âm lượng (Target RMS)",
+                    valueText = "${draft.targetRmsDb.roundToInt()} dBFS",
+                    value = draft.targetRmsDb,
+                    valueRange = -25f..-6f,
+                    onValueChange = { draft = draft.copy(targetRmsDb = it) }
+                )
+
+                FloatSliderSetting(
+                    title = "Trần chặn Limiter (Ceiling)",
+                    valueText = "${draft.limiterCeilingDb.roundToInt()} dBFS",
+                    value = draft.limiterCeilingDb,
+                    valueRange = -15f..0f,
+                    onValueChange = { draft = draft.copy(limiterCeilingDb = it) }
+                )
+
+                FloatSliderSetting(
+                    title = "Limiter Attack",
+                    valueText = "${draft.limiterAttackMs.roundToInt()} ms",
+                    value = draft.limiterAttackMs,
+                    valueRange = 1f..50f,
+                    onValueChange = { draft = draft.copy(limiterAttackMs = it) }
+                )
+
+                FloatSliderSetting(
+                    title = "Limiter Release",
+                    valueText = "${draft.limiterReleaseMs.roundToInt()} ms",
+                    value = draft.limiterReleaseMs,
+                    valueRange = 10f..500f,
+                    onValueChange = { draft = draft.copy(limiterReleaseMs = it) }
+                )
+
+                FloatSliderSetting(
+                    title = "Ngưỡng cắt khoảng lặng (Silence Trim)",
+                    valueText = "${draft.silenceTrimThresholdDb.roundToInt()} dBFS",
+                    value = draft.silenceTrimThresholdDb,
+                    valueRange = -60f..-20f,
+                    onValueChange = { draft = draft.copy(silenceTrimThresholdDb = it) }
+                )
             }
 
-            SwitchSetting(
-                title = "Khử nhiễu phần cứng (NoiseSuppressor)",
-                checked = draft.enableHardwareNoiseSuppressor,
-                onCheckedChange = { draft = draft.copy(enableHardwareNoiseSuppressor = it) }
-            )
+            // 3. Giao diện & Giữ nền
+            SettingsCard(title = "3. Giao diện & Giữ nền") {
+                IntSliderSetting(
+                    title = "Số bệnh nhân lưu lịch sử tối đa",
+                    valueText = "${draft.maxHistoryCount}",
+                    value = draft.maxHistoryCount,
+                    valueRange = 3..50,
+                    onValueChange = { draft = draft.copy(maxHistoryCount = it) }
+                )
 
-            SwitchSetting(
-                title = "Triệt vọng (AcousticEchoCanceler)",
-                checked = draft.enableEchoCanceler,
-                onCheckedChange = { draft = draft.copy(enableEchoCanceler = it) }
-            )
+                Text("Chế độ bấm nút Micro", fontWeight = FontWeight.Medium)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    MicTriggerMode.entries.forEach { mode ->
+                        FilterChip(
+                            selected = draft.micTriggerMode == mode,
+                            onClick = { draft = draft.copy(micTriggerMode = mode) },
+                            label = { Text(mode.label) }
+                        )
+                    }
+                }
 
-            Text("Mức độ khử nhiễu phần mềm (HPF + Noise Gate)", fontWeight = FontWeight.Medium)
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                SwitchSetting(
+                    title = "Giữ nền (chạy ngầm ổn định khi tắt màn hình)",
+                    checked = draft.keepBackgroundService,
+                    onCheckedChange = { draft = draft.copy(keepBackgroundService = it) }
+                )
+
+                SwitchSetting(
+                    title = "Giữ màn hình luôn sáng (Keep-Screen-On)",
+                    checked = draft.keepScreenOn,
+                    onCheckedChange = { draft = draft.copy(keepScreenOn = it) }
+                )
+
+                IntSliderSetting(
+                    title = "Tự giảm sáng khi rảnh (0 = tắt)",
+                    valueText = if (draft.dimAfterIdleSeconds == 0) "Tắt" else "${draft.dimAfterIdleSeconds} giây",
+                    value = draft.dimAfterIdleSeconds,
+                    valueRange = 0..300,
+                    onValueChange = { draft = draft.copy(dimAfterIdleSeconds = it) }
+                )
+
+                FloatSliderSetting(
+                    title = "Độ sáng khi treo chờ",
+                    valueText = "${(draft.dimBrightnessLevel * 100).roundToInt()}%",
+                    value = draft.dimBrightnessLevel,
+                    valueRange = 0.01f..0.5f,
+                    onValueChange = { draft = draft.copy(dimBrightnessLevel = it) }
+                )
+            }
+
+            // 4. Chẩn đoán
+            OutlinedButton(
+                onClick = onOpenLogs,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(48.dp),
+                shape = RoundedCornerShape(12.dp)
             ) {
-                NoiseReductionLevel.entries.forEach { level ->
-                    FilterChip(
-                        selected = draft.noiseReductionLevel == level,
-                        onClick = { draft = draft.copy(noiseReductionLevel = level) },
-                        label = { Text(level.label) }
-                    )
-                }
+                Icon(imageVector = Icons.Default.BugReport, contentDescription = null)
+                Spacer(modifier = Modifier.width(8.dp))
+                Text("Xem nhật ký chẩn đoán ($logCount dòng)")
             }
-
-            FloatSliderSetting(
-                title = "Hệ số kích âm Micro (Gain)",
-                valueText = String.format("%.1fx", draft.micGainFactor),
-                value = draft.micGainFactor,
-                valueRange = 1.0f..6.0f,
-                onValueChange = { draft = draft.copy(micGainFactor = it) }
-            )
-
-            FloatSliderSetting(
-                title = "Mức cân bằng âm lượng (Target RMS)",
-                valueText = "${draft.targetRmsDb.roundToInt()} dBFS",
-                value = draft.targetRmsDb,
-                valueRange = -25f..-6f,
-                onValueChange = { draft = draft.copy(targetRmsDb = it) }
-            )
-
-            FloatSliderSetting(
-                title = "Trần chặn Limiter (Ceiling)",
-                valueText = "${draft.limiterCeilingDb.roundToInt()} dBFS",
-                value = draft.limiterCeilingDb,
-                valueRange = -15f..0f,
-                onValueChange = { draft = draft.copy(limiterCeilingDb = it) }
-            )
-
-            FloatSliderSetting(
-                title = "Limiter Attack",
-                valueText = "${draft.limiterAttackMs.roundToInt()} ms",
-                value = draft.limiterAttackMs,
-                valueRange = 1f..50f,
-                onValueChange = { draft = draft.copy(limiterAttackMs = it) }
-            )
-
-            FloatSliderSetting(
-                title = "Limiter Release",
-                valueText = "${draft.limiterReleaseMs.roundToInt()} ms",
-                value = draft.limiterReleaseMs,
-                valueRange = 10f..500f,
-                onValueChange = { draft = draft.copy(limiterReleaseMs = it) }
-            )
-
-            FloatSliderSetting(
-                title = "Ngưỡng cắt khoảng lặng (Silence Trim)",
-                valueText = "${draft.silenceTrimThresholdDb.roundToInt()} dBFS",
-                value = draft.silenceTrimThresholdDb,
-                valueRange = -60f..-20f,
-                onValueChange = { draft = draft.copy(silenceTrimThresholdDb = it) }
-            )
-
-            HorizontalDivider()
-
-            // 3. Giao diện & Treo máy
-            SectionHeader("3. Giao diện & Treo máy")
-
-            IntSliderSetting(
-                title = "Số bệnh nhân lưu lịch sử tối đa",
-                valueText = "${draft.maxHistoryCount}",
-                value = draft.maxHistoryCount,
-                valueRange = 3..50,
-                onValueChange = { draft = draft.copy(maxHistoryCount = it) }
-            )
-
-            Text("Chế độ bấm nút Micro", fontWeight = FontWeight.Medium)
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                MicTriggerMode.entries.forEach { mode ->
-                    FilterChip(
-                        selected = draft.micTriggerMode == mode,
-                        onClick = { draft = draft.copy(micTriggerMode = mode) },
-                        label = { Text(mode.label) }
-                    )
-                }
-            }
-
-            SwitchSetting(
-                title = "Giữ màn hình luôn sáng (Keep-Screen-On)",
-                checked = draft.keepScreenOn,
-                onCheckedChange = { draft = draft.copy(keepScreenOn = it) }
-            )
-
-            IntSliderSetting(
-                title = "Tự giảm sáng khi rảnh (0 = tắt)",
-                valueText = if (draft.dimAfterIdleSeconds == 0) "Tắt" else "${draft.dimAfterIdleSeconds} giây",
-                value = draft.dimAfterIdleSeconds,
-                valueRange = 0..300,
-                onValueChange = { draft = draft.copy(dimAfterIdleSeconds = it) }
-            )
-
-            FloatSliderSetting(
-                title = "Độ sáng khi treo chờ",
-                valueText = "${(draft.dimBrightnessLevel * 100).roundToInt()}%",
-                value = draft.dimBrightnessLevel,
-                valueRange = 0.01f..0.5f,
-                onValueChange = { draft = draft.copy(dimBrightnessLevel = it) }
-            )
-
-            Spacer(modifier = Modifier.height(8.dp))
 
             Button(
                 onClick = {
@@ -323,10 +364,11 @@ fun SettingsScreen(
                 },
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(52.dp)
+                    .height(52.dp),
+                shape = RoundedCornerShape(12.dp)
             ) {
                 Icon(imageVector = Icons.Default.Save, contentDescription = null)
-                Spacer(modifier = Modifier.padding(horizontal = 4.dp))
+                Spacer(modifier = Modifier.width(8.dp))
                 Text("Lưu cấu hình & Áp dụng", fontSize = 16.sp, fontWeight = FontWeight.Bold)
             }
 
@@ -336,13 +378,31 @@ fun SettingsScreen(
 }
 
 @Composable
-private fun SectionHeader(title: String) {
-    Text(
-        text = title,
-        style = MaterialTheme.typography.titleMedium,
-        color = MaterialTheme.colorScheme.primary,
-        fontWeight = FontWeight.Bold
-    )
+private fun SettingsCard(
+    title: String,
+    content: @Composable () -> Unit
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MedicalColors.Surface),
+        border = BorderStroke(1.dp, MedicalColors.Border),
+        shape = RoundedCornerShape(14.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(
+                text = title,
+                color = MedicalColors.TealPrimary,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp
+            )
+            content()
+        }
+    }
 }
 
 @Composable
@@ -359,7 +419,8 @@ private fun SwitchSetting(
         Text(
             text = title,
             modifier = Modifier.weight(1f),
-            fontSize = 14.sp
+            fontSize = 14.sp,
+            color = MedicalColors.SlateText
         )
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
@@ -378,7 +439,7 @@ private fun FloatSliderSetting(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(text = title, fontSize = 14.sp)
+            Text(text = title, fontSize = 14.sp, color = MedicalColors.SlateText)
             Text(text = valueText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
         }
         Slider(
@@ -402,7 +463,7 @@ private fun IntSliderSetting(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(text = title, fontSize = 14.sp)
+            Text(text = title, fontSize = 14.sp, color = MedicalColors.SlateText)
             Text(text = valueText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
         }
         Slider(
@@ -427,7 +488,7 @@ private fun LongSliderSetting(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(text = title, fontSize = 14.sp)
+            Text(text = title, fontSize = 14.sp, color = MedicalColors.SlateText)
             Text(text = valueText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
         }
         Slider(

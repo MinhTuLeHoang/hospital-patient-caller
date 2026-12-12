@@ -1,10 +1,14 @@
 package com.hospital.patientcaller.audio
 
+import android.media.AudioTrack
 import android.media.audiofx.DynamicsProcessing
+import com.hospital.patientcaller.data.AppLogger
 import com.hospital.patientcaller.data.AppSettings
+import kotlinx.coroutines.delay
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import kotlin.math.abs
 import kotlin.math.log10
 import kotlin.math.max
 import kotlin.math.min
@@ -21,6 +25,7 @@ object PcmAudioProcessor {
     private const val MIN_DB = -96.0f
     private const val LIMITER_RATIO = 10.0f
     private const val LIMITER_POST_GAIN_DB = 0.0f
+    private const val PEAK_HEADROOM = 0.95f
 
     fun computeRmsDb(buffer: ShortArray, offset: Int, length: Int): Float {
         if (length <= 0) return MIN_DB
@@ -37,8 +42,18 @@ object PcmAudioProcessor {
 
     fun computeNormalizedRms(buffer: ShortArray, offset: Int, length: Int): Float {
         val db = computeRmsDb(buffer, offset, length)
-        // Ánh xạ -60dB..0dB thành 0f..1f cho UI indicator
         return ((db + 60f) / 60f).coerceIn(0f, 1f)
+    }
+
+    fun computePeak(buffer: ShortArray, offset: Int, length: Int): Float {
+        if (length <= 0) return 0f
+        var maxSample = 0
+        val end = offset + length
+        for (i in offset until end) {
+            val s = abs(buffer[i].toInt())
+            if (s > maxSample) maxSample = s
+        }
+        return maxSample.toFloat() / 32768.0f
     }
 
     fun applyGainInPlace(buffer: ShortArray, offset: Int, length: Int, gainFactor: Float) {
@@ -108,13 +123,86 @@ object PcmAudioProcessor {
         outBounds[1] = max(startSample, endSample)
     }
 
+    /**
+     * Chuẩn hóa RMS về targetRmsDb nhưng giới hạn theo peak (tránh clipping/méo tiếng).
+     */
     fun normalizeRmsInPlace(buffer: ShortArray, offset: Int, length: Int, targetRmsDb: Float) {
         if (length <= 0) return
         val currentDb = computeRmsDb(buffer, offset, length)
         if (currentDb <= MIN_DB + 1f) return
-        val deltaDb = targetRmsDb - currentDb
-        val gain = 10.0f.pow(deltaDb / 20.0f).coerceIn(0.1f, 12.0f)
-        applyGainInPlace(buffer, offset, length, gain)
+        val peak = computePeak(buffer, offset, length)
+        if (peak <= 1e-5f) return
+
+        val desiredGain = 10.0f.pow((targetRmsDb - currentDb) / 20.0f).coerceIn(0.1f, 12.0f)
+        val maxSafeGain = PEAK_HEADROOM / peak
+        val finalGain = min(desiredGain, maxSafeGain)
+        applyGainInPlace(buffer, offset, length, finalGain)
+    }
+
+    /**
+     * Resample tuyến tính từ srcRate về dstRate vào outBuffer. Trả về số sample đã ghi.
+     */
+    fun resampleLinear(
+        src: ShortArray,
+        srcOffset: Int,
+        srcLength: Int,
+        srcRate: Int,
+        dst: ShortArray,
+        dstOffset: Int,
+        dstMaxLength: Int,
+        dstRate: Int
+    ): Int {
+        if (srcLength <= 0 || dstMaxLength <= 0) return 0
+        if (srcRate == dstRate) {
+            val count = min(srcLength, dstMaxLength)
+            System.arraycopy(src, srcOffset, dst, dstOffset, count)
+            return count
+        }
+        val ratio = srcRate.toDouble() / dstRate.toDouble()
+        val targetCount = min((srcLength / ratio).toInt(), dstMaxLength)
+        for (i in 0 until targetCount) {
+            val srcPos = i * ratio
+            val idx0 = srcPos.toInt().coerceIn(0, srcLength - 1)
+            val idx1 = (idx0 + 1).coerceIn(0, srcLength - 1)
+            val frac = (srcPos - idx0).toFloat()
+            val s0 = src[srcOffset + idx0].toFloat()
+            val s1 = src[srcOffset + idx1].toFloat()
+            dst[dstOffset + i] = (s0 + (s1 - s0) * frac).toInt().toShort()
+        }
+        return targetCount
+    }
+
+    /**
+     * Chờ AudioTrack phát hết số frame đã ghi vào buffer trước khi stop/release (tránh cắt đuôi câu).
+     */
+    suspend fun awaitPlaybackDrained(
+        track: AudioTrack,
+        totalFramesWritten: Int,
+        sampleRate: Int,
+        isCancelled: () -> Boolean
+    ) {
+        if (totalFramesWritten <= 0) return
+        val maxWaitMs = ((totalFramesWritten.toLong() * 1000L) / sampleRate) + 800L
+        val startMs = System.currentTimeMillis()
+        var lastHead = -1
+        var stallCount = 0
+
+        while (!isCancelled()) {
+            val head = runCatching { track.playbackHeadPosition }.getOrDefault(totalFramesWritten)
+            if (head >= totalFramesWritten) break
+            if (head == lastHead) {
+                stallCount++
+                if (stallCount > 25) break // ~500ms không tiến triển -> thoát an toàn
+            } else {
+                stallCount = 0
+                lastHead = head
+            }
+            if (System.currentTimeMillis() - startMs >= maxWaitMs) {
+                AppLogger.warn("PcmAudioProcessor", "Chờ phát hết buffer quá thời gian (${maxWaitMs}ms)")
+                break
+            }
+            delay(20L)
+        }
     }
 
     /**
@@ -145,6 +233,8 @@ object PcmAudioProcessor {
                 setLimiterAllChannelsTo(limiter)
                 enabled = true
             }
+        }.onFailure { e ->
+            AppLogger.warn("PcmAudioProcessor", "Thiết bị không hỗ trợ DynamicsProcessing Limiter: ${e.message}")
         }.getOrNull()
     }
 
@@ -153,23 +243,20 @@ object PcmAudioProcessor {
         val totalDataLen = byteDataLen + 36
         val header = ByteArray(44)
 
-        // RIFF header
         header[0] = 'R'.code.toByte(); header[1] = 'I'.code.toByte()
         header[2] = 'F'.code.toByte(); header[3] = 'F'.code.toByte()
         writeIntLE(header, 4, totalDataLen)
         header[8] = 'W'.code.toByte(); header[9] = 'A'.code.toByte()
         header[10] = 'V'.code.toByte(); header[11] = 'E'.code.toByte()
-        // fmt chunk
         header[12] = 'f'.code.toByte(); header[13] = 'm'.code.toByte()
         header[14] = 't'.code.toByte(); header[15] = ' '.code.toByte()
-        writeIntLE(header, 16, 16) // PCM chunk size
-        writeShortLE(header, 20, 1) // AudioFormat = 1 (PCM)
-        writeShortLE(header, 22, 1) // NumChannels = 1 (Mono)
+        writeIntLE(header, 16, 16)
+        writeShortLE(header, 20, 1)
+        writeShortLE(header, 22, 1)
         writeIntLE(header, 24, sampleRate)
-        writeIntLE(header, 28, sampleRate * 2) // ByteRate
-        writeShortLE(header, 32, 2) // BlockAlign
-        writeShortLE(header, 34, 16) // BitsPerSample
-        // data chunk
+        writeIntLE(header, 28, sampleRate * 2)
+        writeShortLE(header, 32, 2)
+        writeShortLE(header, 34, 16)
         header[36] = 'd'.code.toByte(); header[37] = 'a'.code.toByte()
         header[38] = 't'.code.toByte(); header[39] = 'a'.code.toByte()
         writeIntLE(header, 40, byteDataLen)
@@ -192,10 +279,6 @@ object PcmAudioProcessor {
         }
     }
 
-    /**
-     * Đọc file WAV vào outBuffer và tự động resample về targetSampleRate nếu TTS engine xuất khác tần số.
-     * Trả về số lượng sample hợp lệ đã ghi vào outBuffer.
-     */
     fun readWavIntoBuffer(
         file: File,
         outBuffer: ShortArray,
@@ -243,7 +326,6 @@ object PcmAudioProcessor {
             return count
         }
 
-        // Linear resample + downmix mono khi TTS engine xuất sample rate khác 24kHz
         val ratio = srcSampleRate.toDouble() / targetSampleRate.toDouble()
         val targetCount = min((totalSrcFrames / ratio).toInt(), outBuffer.size)
         for (i in 0 until targetCount) {

@@ -7,8 +7,8 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -18,25 +18,44 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import com.hospital.patientcaller.audio.AudioShiftService
+import com.hospital.patientcaller.data.AppLogger
+import com.hospital.patientcaller.ui.HospitalCallerTheme
 import com.hospital.patientcaller.ui.KeepScreenOnContainer
+import com.hospital.patientcaller.ui.LogScreen
 import com.hospital.patientcaller.ui.MainScreen
 import com.hospital.patientcaller.ui.SettingsScreen
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+
+private enum class AppScreen {
+    MAIN,
+    SETTINGS,
+    LOGS
+}
 
 class MainActivity : ComponentActivity() {
 
     private val app: CallerApplication
         get() = application as CallerApplication
 
+    override fun onStart() {
+        super.onStart()
+        app.bluetoothRouter.ensureRegistered()
+        app.bluetoothRouter.refreshDevices()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
 
         setContent {
-            MaterialTheme {
+            HospitalCallerTheme {
                 val scope = rememberCoroutineScope()
                 val settings by app.settingsRepository.settingsFlow.collectAsState()
+                val settingsLoaded by app.settingsRepository.isLoaded.collectAsState()
                 val history by app.historyRepository.history.collectAsState()
                 val btDevices by app.bluetoothRouter.availableDevices.collectAsState()
+                val logs by AppLogger.logs.collectAsState()
                 val isShiftRunning by AudioShiftService.isRunning.collectAsState()
 
                 val isRecordingName by app.hybridAnnouncerEngine.isRecordingName.collectAsState()
@@ -48,16 +67,27 @@ class MainActivity : ComponentActivity() {
                 val liveRms by app.liveIntercomEngine.micRmsNormalized.collectAsState()
                 val liveError by app.liveIntercomEngine.errorMessage.collectAsState()
 
-                var showSettings by remember { mutableStateOf(false) }
-                var pendingMicAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+                var currentScreen by remember { mutableStateOf(AppScreen.MAIN) }
+                var localHintMessage by remember { mutableStateOf<String?>(null) }
 
                 val permissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestMultiplePermissions()
                 ) { grants ->
                     if (grants[Manifest.permission.RECORD_AUDIO] == true) {
-                        pendingMicAction?.invoke()
+                        // Không tự động bật thu sau hộp thoại quyền để tránh kẹt Hold-to-Talk
+                        localHintMessage = "Đã cấp quyền micro — nhấn giữ nút để nói"
+                        app.bluetoothRouter.refreshDevices()
+                    } else {
+                        AppLogger.warn("Permission", "Người dùng từ chối quyền RECORD_AUDIO")
+                        localHintMessage = "Cần cấp quyền Micro để thu âm"
                     }
-                    pendingMicAction = null
+                }
+
+                LaunchedEffect(localHintMessage) {
+                    if (localHintMessage != null) {
+                        delay(3500L)
+                        localHintMessage = null
+                    }
                 }
 
                 // Lazy Init audio/TTS trên Dispatchers.IO sau khi UI đã render
@@ -65,24 +95,34 @@ class MainActivity : ComponentActivity() {
                     app.hybridAnnouncerEngine.ensureInitializedAsync()
                 }
 
-                fun withAudioPermission(action: () -> Unit) {
+                // Tự động bật/tắt dịch vụ Giữ nền theo cấu hình
+                LaunchedEffect(settingsLoaded, settings.keepBackgroundService) {
+                    if (!settingsLoaded) return@LaunchedEffect
+                    if (settings.keepBackgroundService && !isShiftRunning) {
+                        AudioShiftService.start(this@MainActivity)
+                    } else if (!settings.keepBackgroundService && isShiftRunning) {
+                        AudioShiftService.stop(this@MainActivity)
+                    }
+                }
+
+                fun hasAudioPermission(): Boolean {
                     val hasMic = ContextCompat.checkSelfPermission(
                         this,
                         Manifest.permission.RECORD_AUDIO
                     ) == PackageManager.PERMISSION_GRANTED
+                    if (hasMic) return true
 
-                    if (hasMic) {
-                        action()
-                    } else {
-                        pendingMicAction = action
-                        val perms = buildList {
-                            add(Manifest.permission.RECORD_AUDIO)
-                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                                add(Manifest.permission.BLUETOOTH_CONNECT)
-                            }
-                        }.toTypedArray()
-                        permissionLauncher.launch(perms)
-                    }
+                    val perms = buildList {
+                        add(Manifest.permission.RECORD_AUDIO)
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                            add(Manifest.permission.BLUETOOTH_CONNECT)
+                        }
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                            add(Manifest.permission.POST_NOTIFICATIONS)
+                        }
+                    }.toTypedArray()
+                    permissionLauncher.launch(perms)
+                    return false
                 }
 
                 val connectedBtDevice = remember(btDevices, settings.preferredBluetoothAddress) {
@@ -90,84 +130,100 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val combinedRms = if (isLiveActive) liveRms else announcerRms
-                val combinedStatus = liveError ?: announcerStatus
+                val combinedStatus = localHintMessage ?: liveError ?: announcerStatus
                 val isBusy = isRecordingName || isLiveActive || isPlayingAnnouncement
+                val appVersionName = remember {
+                    runCatching {
+                        packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
+                    }.getOrDefault("")
+                }
 
-                if (showSettings) {
-                    SettingsScreen(
-                        initialSettings = settings,
-                        bluetoothDevices = btDevices,
-                        onRefreshBluetooth = { app.bluetoothRouter.refreshDevices() },
-                        onSave = { updated ->
-                            scope.launch {
-                                app.settingsRepository.saveSettings(updated)
-                                app.historyRepository.trimToLimit(updated.maxHistoryCount)
-                                app.hybridAnnouncerEngine.ensureTemplatesRendered(updated)
-                            }
-                        },
-                        onResetDefaults = {
-                            scope.launch {
-                                app.settingsRepository.resetToDefaults()
-                            }
-                        },
-                        onBack = { showSettings = false }
-                    )
-                } else {
-                    KeepScreenOnContainer(
-                        keepScreenOn = settings.keepScreenOn,
-                        dimAfterIdleSeconds = settings.dimAfterIdleSeconds,
-                        dimBrightnessLevel = settings.dimBrightnessLevel,
-                        isBusy = isBusy
-                    ) {
-                        MainScreen(
-                            settings = settings,
-                            connectedBtDevice = connectedBtDevice,
-                            isShiftServiceRunning = isShiftRunning,
-                            isRecordingName = isRecordingName,
-                            isLiveIntercomActive = isLiveActive,
-                            isPlayingAnnouncement = isPlayingAnnouncement,
-                            micRmsNormalized = combinedRms,
-                            statusMessage = combinedStatus,
-                            history = history,
-                            onToggleShiftService = { enable ->
-                                if (enable) {
-                                    AudioShiftService.start(this@MainActivity)
-                                } else {
-                                    AudioShiftService.stop(this@MainActivity)
-                                }
-                            },
-                            onOpenSettings = { showSettings = true },
-                            onStartRecordName = {
-                                withAudioPermission {
-                                    app.liveIntercomEngine.stopLive()
-                                    app.hybridAnnouncerEngine.startRecordingName()
-                                }
-                            },
-                            onStopRecordName = {
-                                app.hybridAnnouncerEngine.stopRecordingAndAnnounce()
-                            },
-                            onStartLiveIntercom = {
-                                withAudioPermission {
-                                    app.hybridAnnouncerEngine.stopPlayback()
-                                    app.liveIntercomEngine.startLive()
-                                }
-                            },
-                            onStopLiveIntercom = {
-                                app.liveIntercomEngine.stopLive()
-                            },
-                            onStopPlayback = {
-                                app.hybridAnnouncerEngine.stopPlayback()
-                            },
-                            onReplayCall = { record ->
-                                app.liveIntercomEngine.stopLive()
-                                app.hybridAnnouncerEngine.replayCall(record)
-                            },
-                            onUpdateCallStatus = { id, status ->
-                                scope.launch {
-                                    app.historyRepository.updateStatus(id, status)
-                                }
-                            }
+                when (currentScreen) {
+                    AppScreen.LOGS -> {
+                        LogScreen(
+                            logs = logs,
+                            onClearAll = { AppLogger.clear() },
+                            onBack = { currentScreen = AppScreen.SETTINGS }
                         )
+                    }
+
+                    AppScreen.SETTINGS -> {
+                        SettingsScreen(
+                            initialSettings = settings,
+                            bluetoothDevices = btDevices,
+                            logCount = logs.size,
+                            onRefreshBluetooth = { app.bluetoothRouter.refreshDevices() },
+                            onOpenLogs = { currentScreen = AppScreen.LOGS },
+                            onSave = { updated ->
+                                scope.launch {
+                                    app.settingsRepository.saveSettings(updated)
+                                    app.historyRepository.trimToLimit(updated.maxHistoryCount)
+                                    app.hybridAnnouncerEngine.ensureTemplatesRendered(updated)
+                                }
+                            },
+                            onResetDefaults = {
+                                scope.launch {
+                                    app.settingsRepository.resetToDefaults()
+                                }
+                            },
+                            onBack = { currentScreen = AppScreen.MAIN }
+                        )
+                    }
+
+                    AppScreen.MAIN -> {
+                        KeepScreenOnContainer(
+                            keepScreenOn = settings.keepScreenOn,
+                            dimAfterIdleSeconds = settings.dimAfterIdleSeconds,
+                            dimBrightnessLevel = settings.dimBrightnessLevel,
+                            isBusy = isBusy
+                        ) {
+                            MainScreen(
+                                appVersionName = appVersionName,
+                                settings = settings,
+                                connectedBtDevice = connectedBtDevice,
+                                isRecordingName = isRecordingName,
+                                isLiveIntercomActive = isLiveActive,
+                                isPlayingAnnouncement = isPlayingAnnouncement,
+                                micRmsNormalized = combinedRms,
+                                statusMessage = combinedStatus,
+                                history = history,
+                                onOpenSettings = { currentScreen = AppScreen.SETTINGS },
+                                onStartRecordName = {
+                                    if (hasAudioPermission()) {
+                                        localHintMessage = null
+                                        app.liveIntercomEngine.clearError()
+                                        app.liveIntercomEngine.stopLive()
+                                        app.hybridAnnouncerEngine.startRecordingName()
+                                    }
+                                },
+                                onStopRecordName = {
+                                    app.hybridAnnouncerEngine.stopRecordingAndAnnounce()
+                                },
+                                onStartLiveIntercom = {
+                                    if (hasAudioPermission()) {
+                                        localHintMessage = null
+                                        app.hybridAnnouncerEngine.clearStatusMessage()
+                                        app.hybridAnnouncerEngine.stopPlayback()
+                                        app.liveIntercomEngine.startLive()
+                                    }
+                                },
+                                onStopLiveIntercom = {
+                                    app.liveIntercomEngine.stopLive()
+                                },
+                                onStopPlayback = {
+                                    app.hybridAnnouncerEngine.stopPlayback()
+                                },
+                                onReplayCall = { record ->
+                                    app.liveIntercomEngine.stopLive()
+                                    app.hybridAnnouncerEngine.replayCall(record)
+                                },
+                                onUpdateCallStatus = { id, status ->
+                                    scope.launch {
+                                        app.historyRepository.updateStatus(id, status)
+                                    }
+                                }
+                            )
+                        }
                     }
                 }
             }

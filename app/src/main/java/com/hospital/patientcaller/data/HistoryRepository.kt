@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -33,6 +34,7 @@ data class PatientCallRecord(
 /**
  * Lưu lịch sử N bệnh nhân gần nhất (metadata JSON + file WAV giọng đọc tên).
  * Dùng org.json tích hợp sẵn trong Android SDK để không tăng dung lượng APK.
+ * Bộ đếm nhãn tăng đơn điệu (nextSequence) để không bị trùng tên khi lịch sử đầy.
  */
 class HistoryRepository(private val context: Context) {
 
@@ -44,6 +46,11 @@ class HistoryRepository(private val context: Context) {
 
     private val metadataFile: File
         get() = File(context.filesDir, "patient_history.json")
+
+    private val seqFile: File
+        get() = File(context.filesDir, "patient_seq.txt")
+
+    private var nextSequence: Int = 1
 
     private val _history = MutableStateFlow<List<PatientCallRecord>>(emptyList())
     val history: StateFlow<List<PatientCallRecord>> = _history.asStateFlow()
@@ -58,70 +65,86 @@ class HistoryRepository(private val context: Context) {
 
     suspend fun addCallRecord(
         id: String,
-        label: String,
         wavFilePath: String,
         initialCallCount: Int,
         maxHistoryCount: Int
-    ): PatientCallRecord = mutex.withLock {
-        val record = PatientCallRecord(
-            id = id,
-            label = label,
-            wavFilePath = wavFilePath,
-            timestampMs = System.currentTimeMillis(),
-            callCount = initialCallCount,
-            status = CallStatus.CALLING
-        )
-        val combined = listOf(record) + _history.value
-        val trimmed = combined.take(maxHistoryCount)
-        val dropped = combined.drop(maxHistoryCount)
-        dropped.forEach { old -> runCatching { File(old.wavFilePath).delete() } }
+    ): PatientCallRecord = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val seq = nextSequence++
+            runCatching { seqFile.writeText(nextSequence.toString()) }
 
-        _history.value = trimmed
-        persistToDisk(trimmed)
-        record
+            val record = PatientCallRecord(
+                id = id,
+                label = "Bệnh nhân #$seq",
+                wavFilePath = wavFilePath,
+                timestampMs = System.currentTimeMillis(),
+                callCount = initialCallCount,
+                status = CallStatus.CALLING
+            )
+            val combined = listOf(record) + _history.value
+            val trimmed = combined.take(maxHistoryCount)
+            val dropped = combined.drop(maxHistoryCount)
+            dropped.forEach { old -> runCatching { File(old.wavFilePath).delete() } }
+
+            _history.value = trimmed
+            persistToDisk(trimmed)
+            record
+        }
     }
 
-    suspend fun incrementCallCount(id: String) = mutex.withLock {
-        val updated = _history.value.map { item ->
-            if (item.id == id) {
-                item.copy(
-                    callCount = item.callCount + 1,
-                    timestampMs = System.currentTimeMillis(),
-                    status = CallStatus.CALLING
-                )
-            } else {
-                item
+    suspend fun incrementCallCount(id: String) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val updated = _history.value.map { item ->
+                if (item.id == id) {
+                    item.copy(
+                        callCount = item.callCount + 1,
+                        timestampMs = System.currentTimeMillis(),
+                        status = CallStatus.CALLING
+                    )
+                } else {
+                    item
+                }
             }
+            _history.value = updated
+            persistToDisk(updated)
         }
-        _history.value = updated
-        persistToDisk(updated)
     }
 
-    suspend fun updateStatus(id: String, status: CallStatus) = mutex.withLock {
-        val updated = _history.value.map { item ->
-            if (item.id == id) item.copy(status = status) else item
+    suspend fun updateStatus(id: String, status: CallStatus) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val updated = _history.value.map { item ->
+                if (item.id == id) item.copy(status = status) else item
+            }
+            _history.value = updated
+            persistToDisk(updated)
         }
-        _history.value = updated
-        persistToDisk(updated)
     }
 
-    suspend fun trimToLimit(maxHistoryCount: Int) = mutex.withLock {
-        val current = _history.value
-        if (current.size <= maxHistoryCount) return@withLock
-        val kept = current.take(maxHistoryCount)
-        val dropped = current.drop(maxHistoryCount)
-        dropped.forEach { old -> runCatching { File(old.wavFilePath).delete() } }
-        _history.value = kept
-        persistToDisk(kept)
+    suspend fun trimToLimit(maxHistoryCount: Int) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val current = _history.value
+            if (current.size <= maxHistoryCount) return@withLock
+            val kept = current.take(maxHistoryCount)
+            val dropped = current.drop(maxHistoryCount)
+            dropped.forEach { old -> runCatching { File(old.wavFilePath).delete() } }
+            _history.value = kept
+            persistToDisk(kept)
+        }
     }
 
-    suspend fun clearAll() = mutex.withLock {
-        _history.value.forEach { item -> runCatching { File(item.wavFilePath).delete() } }
-        _history.value = emptyList()
-        persistToDisk(emptyList())
+    suspend fun clearAll() = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            _history.value.forEach { item -> runCatching { File(item.wavFilePath).delete() } }
+            _history.value = emptyList()
+            persistToDisk(emptyList())
+        }
     }
 
     private suspend fun loadFromDisk() = mutex.withLock {
+        nextSequence = runCatching {
+            if (seqFile.exists()) seqFile.readText().trim().toInt() else 1
+        }.getOrDefault(1).coerceAtLeast(1)
+
         if (!metadataFile.exists()) return@withLock
         runCatching {
             val raw = metadataFile.readText()
@@ -146,6 +169,11 @@ class HistoryRepository(private val context: Context) {
                 }
             }
             _history.value = list
+            if (nextSequence <= list.size) {
+                nextSequence = list.size + 1
+            }
+        }.onFailure { e ->
+            AppLogger.error("HistoryRepository", "Không thể đọc lịch sử từ đĩa", e)
         }
     }
 
@@ -164,6 +192,8 @@ class HistoryRepository(private val context: Context) {
                 arr.put(obj)
             }
             metadataFile.writeText(arr.toString())
+        }.onFailure { e ->
+            AppLogger.error("HistoryRepository", "Không thể lưu lịch sử xuống đĩa", e)
         }
     }
 }
