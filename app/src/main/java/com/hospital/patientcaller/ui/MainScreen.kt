@@ -42,7 +42,6 @@ import androidx.compose.material.icons.filled.BluetoothDisabled
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Mic
-import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Replay
 import androidx.compose.material.icons.filled.Settings
@@ -59,6 +58,7 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -85,6 +85,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hospital.patientcaller.audio.BluetoothAudioDevice
+import com.hospital.patientcaller.audio.HybridAnnouncerEngine.PendingAnnouncementPreview
 import com.hospital.patientcaller.data.AppSettings
 import com.hospital.patientcaller.data.AppThemeId
 import com.hospital.patientcaller.data.CallStatus
@@ -104,10 +105,15 @@ fun MainScreen(
     isRecordingName: Boolean,
     isLiveIntercomActive: Boolean,
     isPlayingAnnouncement: Boolean,
+    activePlayingId: String?,
+    queuedIds: Set<String>,
+    pendingPreview: PendingAnnouncementPreview?,
     micRmsNormalized: Float,
     statusMessage: String?,
     history: List<PatientCallRecord>,
-    onSelectTheme: (AppThemeId) -> Unit,
+    onApproveAiPreview: (String) -> Unit,
+    onRejectAiPreview: () -> Unit,
+    onPauseAiPreviewCountdown: () -> Unit,
     onSelectBluetoothDevice: (String) -> Unit,
     onRefreshBluetooth: () -> Unit,
     onOpenBluetoothSystemSettings: () -> Unit,
@@ -123,7 +129,6 @@ fun MainScreen(
     val palette = LocalAppPalette.current
     val isMicActive = isRecordingName || isLiveIntercomActive
     val isSpeakerActive = isPlayingAnnouncement || isLiveIntercomActive
-    var showThemeDialog by remember { mutableStateOf(false) }
     var showBluetoothDialog by remember { mutableStateOf(false) }
 
     val topBarBg = if (connectedBtDevice == null) {
@@ -239,13 +244,6 @@ fun MainScreen(
                         }
                     },
                     actions = {
-                        IconButton(onClick = { showThemeDialog = true }) {
-                            Icon(
-                                imageVector = Icons.Default.Palette,
-                                contentDescription = "Đổi giao diện",
-                                tint = palette.primary
-                            )
-                        }
                         IconButton(onClick = onOpenSettings) {
                             Icon(
                                 imageVector = Icons.Default.Settings,
@@ -335,6 +333,8 @@ fun MainScreen(
                         items(history, key = { it.id }) { record ->
                             PatientHistoryCard(
                                 record = record,
+                                isCurrentlyPlaying = activePlayingId == record.id,
+                                isQueued = queuedIds.contains(record.id),
                                 onReplay = { onReplayCall(record) },
                                 onStatusChange = { status -> onUpdateCallStatus(record.id, status) }
                             )
@@ -361,34 +361,6 @@ fun MainScreen(
                 )
             }
         }
-    }
-
-    if (showThemeDialog) {
-        AlertDialog(
-            onDismissRequest = { showThemeDialog = false },
-            containerColor = palette.surface,
-            title = {
-                Text(
-                    "Chọn giao diện",
-                    fontWeight = FontWeight.Bold,
-                    color = palette.inkPrimary
-                )
-            },
-            text = {
-                ThemeSwatchList(
-                    selectedTheme = settings.appTheme,
-                    onSelect = { themeId ->
-                        onSelectTheme(themeId)
-                        showThemeDialog = false
-                    }
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { showThemeDialog = false }) {
-                    Text("Đóng")
-                }
-            }
-        )
     }
 
     if (showBluetoothDialog) {
@@ -473,6 +445,89 @@ fun MainScreen(
                     onOpenBluetoothSystemSettings()
                 }) {
                     Text("Mở Bluetooth máy")
+                }
+            }
+        )
+    }
+
+    if (pendingPreview != null) {
+        var editedName by remember(pendingPreview.callId) {
+            mutableStateOf(pendingPreview.recognizedName)
+        }
+        AlertDialog(
+            onDismissRequest = onRejectAiPreview,
+            containerColor = palette.surface,
+            title = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Xác nhận đọc bằng AI",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp,
+                        color = palette.inkPrimary
+                    )
+                    Surface(
+                        color = if (pendingPreview.isPaused) palette.subtle else palette.primarySoft,
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text(
+                            text = if (pendingPreview.isPaused) "Đã tạm dừng" else "${pendingPreview.remainingSeconds}s",
+                            color = if (pendingPreview.isPaused) palette.inkMuted else palette.primary,
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = editedName,
+                        onValueChange = {
+                            editedName = it
+                            onPauseAiPreviewCountdown()
+                        },
+                        label = { Text("Tên nhận diện được (chạm để sửa)") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Surface(
+                        color = palette.subtle,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "\"${settings.prefixText} ${editedName.ifBlank { pendingPreview.recognizedName }} ${settings.suffixText}\"",
+                            fontSize = 13.sp,
+                            color = palette.inkSecondary,
+                            modifier = Modifier.padding(10.dp)
+                        )
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = onRejectAiPreview) {
+                    Text("Dùng giọng thu", color = palette.inkSecondary)
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = { onApproveAiPreview(editedName) },
+                    colors = ButtonDefaults.buttonColors(containerColor = palette.primary)
+                ) {
+                    Text(
+                        text = if (pendingPreview.isPaused) {
+                            "Đọc bằng AI"
+                        } else {
+                            "Đọc bằng AI (${pendingPreview.remainingSeconds}s)"
+                        },
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         )
@@ -729,7 +784,72 @@ private fun ThumbZoneControls(
     val currentStopLive by rememberUpdatedState(onStopLiveIntercom)
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // Nút phụ: Nói trực tiếp (Outlined / nhỏ gọn hơn để tránh bấm nhầm) + nút Dừng phát
+        // Nút chính lớn: Đọc tên bệnh nhân
+        val recordBgColor by animateColorAsState(
+            targetValue = if (isRecordingName) palette.micActive else palette.primary,
+            label = "recordBg"
+        )
+        val recordScale by animateFloatAsState(
+            targetValue = if (isRecordingName) 0.985f else 1.0f,
+            label = "recordScale"
+        )
+
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(86.dp)
+                .scale(recordScale)
+                .clip(RoundedCornerShape(20.dp))
+                .background(recordBgColor)
+                .pointerInput(triggerMode) {
+                    awaitEachGesture {
+                        awaitFirstDown(requireUnconsumed = false)
+                        if (triggerMode == MicTriggerMode.HOLD_TO_TALK) {
+                            currentStartRecord()
+                            waitForUpOrCancellation()
+                            currentStopRecord()
+                        } else {
+                            val up = waitForUpOrCancellation()
+                            if (up != null) {
+                                if (currentIsRecording) currentStopRecord() else currentStartRecord()
+                            }
+                        }
+                    }
+                },
+            contentAlignment = Alignment.Center
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.padding(horizontal = 18.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.RecordVoiceOver,
+                    contentDescription = null,
+                    tint = Color.White,
+                    modifier = Modifier.size(32.dp)
+                )
+                Column {
+                    Text(
+                        text = if (isRecordingName) "Đang nghe tên bệnh nhân..." else "Đọc tên bệnh nhân",
+                        color = Color.White,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = if (triggerMode == MicTriggerMode.HOLD_TO_TALK) {
+                            if (isRecordingName) "Buông tay để ghép câu & phát loa" else "Nhấn giữ để đọc tên, buông để phát"
+                        } else {
+                            if (isRecordingName) "Chạm lần nữa để dừng & phát" else "Chạm để bắt đầu đọc tên"
+                        },
+                        color = Color.White.copy(alpha = 0.88f),
+                        fontSize = 12.sp
+                    )
+                }
+            }
+        }
+
+        // Nút phụ ở dưới cùng: Nói trực tiếp (Outlined) + nút Dừng phát
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -814,71 +934,6 @@ private fun ThumbZoneControls(
                 }
             }
         }
-
-        // Nút chính lớn ở cạnh dưới cùng (Thumb Zone)
-        val recordBgColor by animateColorAsState(
-            targetValue = if (isRecordingName) palette.micActive else palette.primary,
-            label = "recordBg"
-        )
-        val recordScale by animateFloatAsState(
-            targetValue = if (isRecordingName) 0.985f else 1.0f,
-            label = "recordScale"
-        )
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(86.dp)
-                .scale(recordScale)
-                .clip(RoundedCornerShape(20.dp))
-                .background(recordBgColor)
-                .pointerInput(triggerMode) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        if (triggerMode == MicTriggerMode.HOLD_TO_TALK) {
-                            currentStartRecord()
-                            waitForUpOrCancellation()
-                            currentStopRecord()
-                        } else {
-                            val up = waitForUpOrCancellation()
-                            if (up != null) {
-                                if (currentIsRecording) currentStopRecord() else currentStartRecord()
-                            }
-                        }
-                    }
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.padding(horizontal = 18.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.RecordVoiceOver,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(32.dp)
-                )
-                Column {
-                    Text(
-                        text = if (isRecordingName) "Đang nghe tên bệnh nhân..." else "Đọc tên bệnh nhân",
-                        color = Color.White,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = if (triggerMode == MicTriggerMode.HOLD_TO_TALK) {
-                            if (isRecordingName) "Buông tay để ghép câu & phát loa" else "Nhấn giữ để đọc tên, buông để phát"
-                        } else {
-                            if (isRecordingName) "Chạm lần nữa để dừng & phát" else "Chạm để bắt đầu đọc tên"
-                        },
-                        color = Color.White.copy(alpha = 0.88f),
-                        fontSize = 12.sp
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -953,17 +1008,29 @@ fun ThemeSwatchList(
 @Composable
 private fun PatientHistoryCard(
     record: PatientCallRecord,
+    isCurrentlyPlaying: Boolean,
+    isQueued: Boolean,
     onReplay: () -> Unit,
     onStatusChange: (CallStatus) -> Unit
 ) {
     val palette = LocalAppPalette.current
     val timeFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
     val timeText = remember(record.timestampMs) { timeFormat.format(Date(record.timestampMs)) }
+    val isEntered = record.status == CallStatus.ENTERED
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = palette.surface.copy(alpha = 0.96f)),
-        border = BorderStroke(1.dp, palette.border),
+        colors = CardDefaults.cardColors(
+            containerColor = when {
+                isCurrentlyPlaying -> palette.speakerActiveBg
+                isEntered -> palette.subtle.copy(alpha = 0.72f)
+                else -> palette.surface.copy(alpha = 0.96f)
+            }
+        ),
+        border = BorderStroke(
+            width = if (isCurrentlyPlaying) 1.5.dp else 1.dp,
+            color = if (isCurrentlyPlaying) palette.speakerActive else palette.border
+        ),
         shape = RoundedCornerShape(14.dp)
     ) {
         Column(
@@ -982,7 +1049,7 @@ private fun PatientHistoryCard(
                         text = record.label,
                         fontWeight = FontWeight.Bold,
                         fontSize = 15.sp,
-                        color = palette.inkPrimary
+                        color = if (isEntered) palette.inkSecondary else palette.inkPrimary
                     )
                     Text(
                         text = "Lúc $timeText • Đã gọi ${record.callCount} lần",
@@ -991,39 +1058,106 @@ private fun PatientHistoryCard(
                     )
                 }
 
-                OutlinedButton(
-                    onClick = onReplay,
-                    border = BorderStroke(1.dp, palette.primary),
-                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Replay,
-                        contentDescription = null,
-                        tint = palette.primary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(
-                        text = "Gọi lại",
-                        fontSize = 13.sp,
-                        color = palette.primary,
-                        fontWeight = FontWeight.SemiBold
-                    )
+                if (!isEntered) {
+                    OutlinedButton(
+                        onClick = onReplay,
+                        border = BorderStroke(1.dp, palette.primary),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Replay,
+                            contentDescription = null,
+                            tint = palette.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "Gọi lại",
+                            fontSize = 13.sp,
+                            color = palette.primary,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CallStatus.entries.forEach { status ->
-                    FilterChip(
-                        selected = record.status == status,
-                        onClick = { onStatusChange(status) },
-                        label = { Text(status.label, fontSize = 12.sp) },
-                        colors = FilterChipDefaults.filterChipColors(
-                            selectedContainerColor = palette.primarySoft,
-                            selectedLabelColor = palette.primary
-                        )
-                    )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                // Chỉ báo trạng thái phát (không phải nút bấm)
+                when {
+                    isCurrentlyPlaying -> {
+                        Surface(
+                            color = palette.speakerActive.copy(alpha = 0.14f),
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.VolumeUp,
+                                    contentDescription = null,
+                                    tint = palette.speakerActive,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "Đang gọi trên loa...",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.speakerActive
+                                )
+                            }
+                        }
+                    }
+
+                    isQueued -> {
+                        Surface(
+                            color = palette.primarySoft,
+                            shape = RoundedCornerShape(8.dp)
+                        ) {
+                            Text(
+                                text = "Đang chờ tới lượt...",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = palette.primary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    else -> Spacer(modifier = Modifier.width(1.dp))
                 }
+
+                FilterChip(
+                    selected = isEntered,
+                    onClick = {
+                        onStatusChange(if (isEntered) CallStatus.CALLING else CallStatus.ENTERED)
+                    },
+                    leadingIcon = if (isEntered) {
+                        {
+                            Icon(
+                                imageVector = Icons.Default.Check,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                        }
+                    } else null,
+                    label = {
+                        Text(
+                            text = if (isEntered) "Đã vào" else "Đánh dấu đã vào",
+                            fontSize = 12.sp
+                        )
+                    },
+                    colors = FilterChipDefaults.filterChipColors(
+                        selectedContainerColor = palette.primarySoft,
+                        selectedLabelColor = palette.primary,
+                        selectedLeadingIconColor = palette.primary
+                    )
+                )
             }
         }
     }

@@ -86,25 +86,28 @@ class HistoryRepository(private val context: Context) {
             val dropped = combined.drop(maxHistoryCount)
             dropped.forEach { old -> runCatching { File(old.wavFilePath).delete() } }
 
-            _history.value = trimmed
-            persistToDisk(trimmed)
+            val sorted = sortRecords(trimmed)
+            _history.value = sorted
+            persistToDisk(sorted)
             record
         }
     }
 
     suspend fun incrementCallCount(id: String) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            val updated = _history.value.map { item ->
-                if (item.id == id) {
-                    item.copy(
-                        callCount = item.callCount + 1,
-                        timestampMs = System.currentTimeMillis(),
-                        status = CallStatus.CALLING
-                    )
-                } else {
-                    item
+            val updated = sortRecords(
+                _history.value.map { item ->
+                    if (item.id == id) {
+                        item.copy(
+                            callCount = item.callCount + 1,
+                            timestampMs = System.currentTimeMillis(),
+                            status = CallStatus.CALLING
+                        )
+                    } else {
+                        item
+                    }
                 }
-            }
+            )
             _history.value = updated
             persistToDisk(updated)
         }
@@ -112,8 +115,22 @@ class HistoryRepository(private val context: Context) {
 
     suspend fun updateStatus(id: String, status: CallStatus) = withContext(Dispatchers.IO) {
         mutex.withLock {
+            val updated = sortRecords(
+                _history.value.map { item ->
+                    if (item.id == id) item.copy(status = status) else item
+                }
+            )
+            _history.value = updated
+            persistToDisk(updated)
+        }
+    }
+
+    suspend fun updateLabel(id: String, newLabel: String) = withContext(Dispatchers.IO) {
+        val clean = newLabel.trim()
+        if (clean.isEmpty()) return@withContext
+        mutex.withLock {
             val updated = _history.value.map { item ->
-                if (item.id == id) item.copy(status = status) else item
+                if (item.id == id) item.copy(label = clean) else item
             }
             _history.value = updated
             persistToDisk(updated)
@@ -168,13 +185,20 @@ class HistoryRepository(private val context: Context) {
                     )
                 }
             }
-            _history.value = list
+            _history.value = sortRecords(list)
             if (nextSequence <= list.size) {
                 nextSequence = list.size + 1
             }
         }.onFailure { e ->
             AppLogger.error("HistoryRepository", "Không thể đọc lịch sử từ đĩa", e)
         }
+    }
+
+    private fun sortRecords(list: List<PatientCallRecord>): List<PatientCallRecord> {
+        return list.sortedWith(
+            compareBy<PatientCallRecord> { it.status == CallStatus.ENTERED }
+                .thenByDescending { it.timestampMs }
+        )
     }
 
     private fun persistToDisk(list: List<PatientCallRecord>) {

@@ -135,11 +135,19 @@ fun SettingsScreen(
                 )
 
                 FloatSliderSetting(
-                    title = "Tốc độ đọc TTS",
+                    title = "Tốc độ đọc TTS (Giọng AI)",
                     valueText = String.format("%.2fx", draft.ttsSpeechRate),
                     value = draft.ttsSpeechRate,
                     valueRange = 0.5f..2.0f,
                     onValueChange = { draft = draft.copy(ttsSpeechRate = it) }
+                )
+
+                FloatSliderSetting(
+                    title = "Tốc độ giọng thu âm (Giữ nguyên cao độ)",
+                    valueText = String.format("%.2fx", draft.recordedVoiceSpeed),
+                    value = draft.recordedVoiceSpeed,
+                    valueRange = 0.75f..1.5f,
+                    onValueChange = { draft = draft.copy(recordedVoiceSpeed = it) }
                 )
 
                 FloatSliderSetting(
@@ -183,6 +191,15 @@ fun SettingsScreen(
                     valueRange = 0L..1000L,
                     step = 50L,
                     onValueChange = { draft = draft.copy(leadInSilenceMs = it) }
+                )
+
+                LongSliderSetting(
+                    title = "Thu thêm đuôi sau khi buông tay (Tail)",
+                    valueText = "${draft.tailCaptureMs} ms",
+                    value = draft.tailCaptureMs,
+                    valueRange = 0L..800L,
+                    step = 40L,
+                    onValueChange = { draft = draft.copy(tailCaptureMs = it) }
                 )
             }
 
@@ -235,6 +252,26 @@ fun SettingsScreen(
                     title = "Khử tiếng vọng (Echo Canceler)",
                     checked = draft.enableEchoCanceler,
                     onCheckedChange = { draft = draft.copy(enableEchoCanceler = it) }
+                )
+
+                SwitchSetting(
+                    title = "Nhận diện tên bệnh nhân (Speech-to-Text)",
+                    checked = draft.enableSpeechToText,
+                    onCheckedChange = { draft = draft.copy(enableSpeechToText = it) }
+                )
+
+                SwitchSetting(
+                    title = "Đọc toàn bộ bằng AI khi STT nhận diện được",
+                    checked = draft.enableAiFullRead,
+                    onCheckedChange = { draft = draft.copy(enableAiFullRead = it) }
+                )
+
+                IntSliderSetting(
+                    title = "Thời gian chờ duyệt AI (0 = đọc ngay)",
+                    valueText = if (draft.sttAutoApproveSeconds == 0) "Đọc ngay" else "${draft.sttAutoApproveSeconds} giây",
+                    value = draft.sttAutoApproveSeconds,
+                    valueRange = 0..10,
+                    onValueChange = { draft = draft.copy(sttAutoApproveSeconds = it) }
                 )
 
                 Text("Mức độ khử nhiễu phần mềm (HPF + Noise Gate)", fontWeight = FontWeight.Medium)
