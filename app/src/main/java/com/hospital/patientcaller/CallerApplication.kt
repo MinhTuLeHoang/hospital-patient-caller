@@ -1,0 +1,51 @@
+package com.hospital.patientcaller
+
+import android.app.Application
+import com.hospital.patientcaller.audio.BluetoothRouter
+import com.hospital.patientcaller.audio.HybridAnnouncerEngine
+import com.hospital.patientcaller.audio.LiveIntercomEngine
+import com.hospital.patientcaller.audio.NoiseFilterProcessor
+import com.hospital.patientcaller.data.HistoryRepository
+import com.hospital.patientcaller.data.SettingsRepository
+
+/**
+ * Manual DI container siêu nhẹ, không dùng Hilt/Dagger.
+ * Không khởi tạo AudioRecord/AudioTrack/TTS trên Main Thread trong onCreate()
+ * để giữ Cold Start < 200ms.
+ */
+class CallerApplication : Application() {
+
+    val settingsRepository: SettingsRepository by lazy {
+        SettingsRepository(applicationContext)
+    }
+
+    val historyRepository: HistoryRepository by lazy {
+        HistoryRepository(applicationContext)
+    }
+
+    val bluetoothRouter: BluetoothRouter by lazy {
+        BluetoothRouter(applicationContext)
+    }
+
+    val noiseFilterProcessor: NoiseFilterProcessor by lazy {
+        NoiseFilterProcessor()
+    }
+
+    val liveIntercomEngine: LiveIntercomEngine by lazy {
+        LiveIntercomEngine(
+            settingsRepository = settingsRepository,
+            bluetoothRouter = bluetoothRouter,
+            noiseFilterProcessor = noiseFilterProcessor
+        )
+    }
+
+    val hybridAnnouncerEngine: HybridAnnouncerEngine by lazy {
+        HybridAnnouncerEngine(
+            context = applicationContext,
+            settingsRepository = settingsRepository,
+            historyRepository = historyRepository,
+            bluetoothRouter = bluetoothRouter,
+            noiseFilterProcessor = noiseFilterProcessor
+        )
+    }
+}

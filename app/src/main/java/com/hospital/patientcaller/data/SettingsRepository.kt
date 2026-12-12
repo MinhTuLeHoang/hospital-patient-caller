@@ -1,0 +1,133 @@
+package com.hospital.patientcaller.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.floatPreferencesKey
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.stateIn
+
+private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "caller_settings")
+
+class SettingsRepository(private val context: Context) {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private object Keys {
+        val PREFIX_TEXT = stringPreferencesKey("prefix_text")
+        val SUFFIX_TEXT = stringPreferencesKey("suffix_text")
+        val TTS_SPEECH_RATE = floatPreferencesKey("tts_speech_rate")
+        val TTS_PITCH = floatPreferencesKey("tts_pitch")
+        val REPEAT_COUNT = intPreferencesKey("repeat_count")
+        val REPEAT_INTERVAL_MS = longPreferencesKey("repeat_interval_ms")
+        val SPLICE_PADDING_MS = longPreferencesKey("splice_padding_ms")
+
+        val PREFERRED_BT_ADDRESS = stringPreferencesKey("preferred_bt_address")
+        val ENABLE_HW_NS = booleanPreferencesKey("enable_hw_ns")
+        val ENABLE_AEC = booleanPreferencesKey("enable_aec")
+        val NOISE_REDUCTION_LEVEL = stringPreferencesKey("noise_reduction_level")
+        val MIC_GAIN_FACTOR = floatPreferencesKey("mic_gain_factor")
+        val TARGET_RMS_DB = floatPreferencesKey("target_rms_db")
+        val LIMITER_CEILING_DB = floatPreferencesKey("limiter_ceiling_db")
+        val LIMITER_ATTACK_MS = floatPreferencesKey("limiter_attack_ms")
+        val LIMITER_RELEASE_MS = floatPreferencesKey("limiter_release_ms")
+        val SILENCE_TRIM_THRESHOLD_DB = floatPreferencesKey("silence_trim_threshold_db")
+
+        val MAX_HISTORY_COUNT = intPreferencesKey("max_history_count")
+        val MIC_TRIGGER_MODE = stringPreferencesKey("mic_trigger_mode")
+        val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+        val DIM_AFTER_IDLE_SECONDS = intPreferencesKey("dim_after_idle_seconds")
+        val DIM_BRIGHTNESS_LEVEL = floatPreferencesKey("dim_brightness_level")
+    }
+
+    private val defaults = AppSettings()
+
+    val settingsFlow: StateFlow<AppSettings> = context.settingsDataStore.data
+        .map { prefs ->
+            AppSettings(
+                prefixText = prefs[Keys.PREFIX_TEXT] ?: defaults.prefixText,
+                suffixText = prefs[Keys.SUFFIX_TEXT] ?: defaults.suffixText,
+                ttsSpeechRate = prefs[Keys.TTS_SPEECH_RATE] ?: defaults.ttsSpeechRate,
+                ttsPitch = prefs[Keys.TTS_PITCH] ?: defaults.ttsPitch,
+                repeatCount = prefs[Keys.REPEAT_COUNT] ?: defaults.repeatCount,
+                repeatIntervalMs = prefs[Keys.REPEAT_INTERVAL_MS] ?: defaults.repeatIntervalMs,
+                splicePaddingMs = prefs[Keys.SPLICE_PADDING_MS] ?: defaults.splicePaddingMs,
+
+                preferredBluetoothAddress = prefs[Keys.PREFERRED_BT_ADDRESS] ?: defaults.preferredBluetoothAddress,
+                enableHardwareNoiseSuppressor = prefs[Keys.ENABLE_HW_NS] ?: defaults.enableHardwareNoiseSuppressor,
+                enableEchoCanceler = prefs[Keys.ENABLE_AEC] ?: defaults.enableEchoCanceler,
+                noiseReductionLevel = prefs[Keys.NOISE_REDUCTION_LEVEL]
+                    ?.let { runCatching { NoiseReductionLevel.valueOf(it) }.getOrNull() }
+                    ?: defaults.noiseReductionLevel,
+                micGainFactor = prefs[Keys.MIC_GAIN_FACTOR] ?: defaults.micGainFactor,
+                targetRmsDb = prefs[Keys.TARGET_RMS_DB] ?: defaults.targetRmsDb,
+                limiterCeilingDb = prefs[Keys.LIMITER_CEILING_DB] ?: defaults.limiterCeilingDb,
+                limiterAttackMs = prefs[Keys.LIMITER_ATTACK_MS] ?: defaults.limiterAttackMs,
+                limiterReleaseMs = prefs[Keys.LIMITER_RELEASE_MS] ?: defaults.limiterReleaseMs,
+                silenceTrimThresholdDb = prefs[Keys.SILENCE_TRIM_THRESHOLD_DB] ?: defaults.silenceTrimThresholdDb,
+
+                maxHistoryCount = prefs[Keys.MAX_HISTORY_COUNT] ?: defaults.maxHistoryCount,
+                micTriggerMode = prefs[Keys.MIC_TRIGGER_MODE]
+                    ?.let { runCatching { MicTriggerMode.valueOf(it) }.getOrNull() }
+                    ?: defaults.micTriggerMode,
+                keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: defaults.keepScreenOn,
+                dimAfterIdleSeconds = prefs[Keys.DIM_AFTER_IDLE_SECONDS] ?: defaults.dimAfterIdleSeconds,
+                dimBrightnessLevel = prefs[Keys.DIM_BRIGHTNESS_LEVEL] ?: defaults.dimBrightnessLevel
+            )
+        }
+        .stateIn(
+            scope = scope,
+            started = SharingStarted.Eagerly,
+            initialValue = defaults
+        )
+
+    suspend fun updateSettings(transform: (AppSettings) -> AppSettings) {
+        val current = settingsFlow.value
+        val updated = transform(current)
+        saveSettings(updated)
+    }
+
+    suspend fun saveSettings(settings: AppSettings) {
+        context.settingsDataStore.edit { prefs ->
+            prefs[Keys.PREFIX_TEXT] = settings.prefixText
+            prefs[Keys.SUFFIX_TEXT] = settings.suffixText
+            prefs[Keys.TTS_SPEECH_RATE] = settings.ttsSpeechRate.coerceIn(0.5f, 2.0f)
+            prefs[Keys.TTS_PITCH] = settings.ttsPitch.coerceIn(0.5f, 1.5f)
+            prefs[Keys.REPEAT_COUNT] = settings.repeatCount.coerceIn(1, 5)
+            prefs[Keys.REPEAT_INTERVAL_MS] = settings.repeatIntervalMs.coerceIn(500L, 5000L)
+            prefs[Keys.SPLICE_PADDING_MS] = settings.splicePaddingMs.coerceIn(0L, 500L)
+
+            prefs[Keys.PREFERRED_BT_ADDRESS] = settings.preferredBluetoothAddress
+            prefs[Keys.ENABLE_HW_NS] = settings.enableHardwareNoiseSuppressor
+            prefs[Keys.ENABLE_AEC] = settings.enableEchoCanceler
+            prefs[Keys.NOISE_REDUCTION_LEVEL] = settings.noiseReductionLevel.name
+            prefs[Keys.MIC_GAIN_FACTOR] = settings.micGainFactor.coerceIn(1.0f, 6.0f)
+            prefs[Keys.TARGET_RMS_DB] = settings.targetRmsDb.coerceIn(-25f, -6f)
+            prefs[Keys.LIMITER_CEILING_DB] = settings.limiterCeilingDb.coerceIn(-15f, 0f)
+            prefs[Keys.LIMITER_ATTACK_MS] = settings.limiterAttackMs.coerceIn(1f, 50f)
+            prefs[Keys.LIMITER_RELEASE_MS] = settings.limiterReleaseMs.coerceIn(10f, 500f)
+            prefs[Keys.SILENCE_TRIM_THRESHOLD_DB] = settings.silenceTrimThresholdDb.coerceIn(-60f, -20f)
+
+            prefs[Keys.MAX_HISTORY_COUNT] = settings.maxHistoryCount.coerceIn(3, 50)
+            prefs[Keys.MIC_TRIGGER_MODE] = settings.micTriggerMode.name
+            prefs[Keys.KEEP_SCREEN_ON] = settings.keepScreenOn
+            prefs[Keys.DIM_AFTER_IDLE_SECONDS] = settings.dimAfterIdleSeconds.coerceIn(0, 300)
+            prefs[Keys.DIM_BRIGHTNESS_LEVEL] = settings.dimBrightnessLevel.coerceIn(0.01f, 0.5f)
+        }
+    }
+
+    suspend fun resetToDefaults() {
+        saveSettings(AppSettings())
+    }
+}

@@ -1,0 +1,47 @@
+package com.hospital.patientcaller.data
+
+enum class NoiseReductionLevel(val label: String) {
+    OFF("Tắt"),
+    LOW("Nhẹ"),
+    MEDIUM("Vừa"),
+    HIGH("Mạnh")
+}
+
+enum class MicTriggerMode(val label: String) {
+    HOLD_TO_TALK("Nhấn giữ để nói"),
+    TAP_TO_TOGGLE("Chạm bật / tắt")
+}
+
+/**
+ * Toàn bộ tham số cấu hình của ứng dụng (Zero Hardcode).
+ * Mọi ngưỡng DSP, thời gian chờ, câu mẫu và hành vi UI đều đọc từ đây.
+ */
+data class AppSettings(
+    // 1. Câu gọi & Lặp lại
+    val prefixText: String = "Xin mời bệnh nhân",
+    val suffixText: String = "tới phòng siêu âm",
+    val ttsSpeechRate: Float = 1.0f,
+    val ttsPitch: Float = 1.0f,
+    val repeatCount: Int = 2,
+    val repeatIntervalMs: Long = 1500L,
+    val splicePaddingMs: Long = 120L,
+
+    // 2. Âm thanh, Khử nhiễu & Limiter (DSP)
+    val preferredBluetoothAddress: String = "",
+    val enableHardwareNoiseSuppressor: Boolean = true,
+    val enableEchoCanceler: Boolean = true,
+    val noiseReductionLevel: NoiseReductionLevel = NoiseReductionLevel.MEDIUM,
+    val micGainFactor: Float = 2.0f,
+    val targetRmsDb: Float = -14f,
+    val limiterCeilingDb: Float = -3f,
+    val limiterAttackMs: Float = 5f,
+    val limiterReleaseMs: Float = 60f,
+    val silenceTrimThresholdDb: Float = -42f,
+
+    // 3. Giao diện & Treo máy
+    val maxHistoryCount: Int = 10,
+    val micTriggerMode: MicTriggerMode = MicTriggerMode.HOLD_TO_TALK,
+    val keepScreenOn: Boolean = true,
+    val dimAfterIdleSeconds: Int = 30,
+    val dimBrightnessLevel: Float = 0.01f
+)
