@@ -1,0 +1,296 @@
+package com.hospital.patientcaller.audio
+
+import android.media.audiofx.DynamicsProcessing
+import com.hospital.patientcaller.data.AppSettings
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import kotlin.math.log10
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.pow
+import kotlin.math.sqrt
+
+/**
+ * Zero-Allocation DSP & tiện ích WAV 24kHz 16-bit Mono.
+ * Mọi hàm xử lý đều thao tác trực tiếp trên ShortArray/ByteArray đã cấp phát sẵn.
+ */
+object PcmAudioProcessor {
+
+    const val SAMPLE_RATE = 24000
+    private const val MIN_DB = -96.0f
+    private const val LIMITER_RATIO = 10.0f
+    private const val LIMITER_POST_GAIN_DB = 0.0f
+
+    fun computeRmsDb(buffer: ShortArray, offset: Int, length: Int): Float {
+        if (length <= 0) return MIN_DB
+        var sumSq = 0.0
+        val end = offset + length
+        for (i in offset until end) {
+            val norm = buffer[i].toDouble() / 32768.0
+            sumSq += norm * norm
+        }
+        val rms = sqrt(sumSq / length.toDouble())
+        if (rms <= 1e-6) return MIN_DB
+        return (20.0 * log10(rms)).toFloat().coerceAtLeast(MIN_DB)
+    }
+
+    fun computeNormalizedRms(buffer: ShortArray, offset: Int, length: Int): Float {
+        val db = computeRmsDb(buffer, offset, length)
+        // Ánh xạ -60dB..0dB thành 0f..1f cho UI indicator
+        return ((db + 60f) / 60f).coerceIn(0f, 1f)
+    }
+
+    fun applyGainInPlace(buffer: ShortArray, offset: Int, length: Int, gainFactor: Float) {
+        if (length <= 0 || gainFactor == 1.0f) return
+        val end = offset + length
+        for (i in offset until end) {
+            val scaled = buffer[i].toFloat() * gainFactor
+            buffer[i] = when {
+                scaled > 32767f -> 32767
+                scaled < -32768f -> -32768
+                else -> scaled.toInt().toShort()
+            }
+        }
+    }
+
+    /**
+     * Cắt khoảng lặng đầu/cuối theo cửa sổ 10ms, ghi kết quả [startSample, endSample] vào outBounds (size >= 2).
+     * Zero-Allocation.
+     */
+    fun findTrimBounds(
+        buffer: ShortArray,
+        length: Int,
+        sampleRate: Int,
+        thresholdDb: Float,
+        outBounds: IntArray
+    ) {
+        if (length <= 0) {
+            outBounds[0] = 0
+            outBounds[1] = 0
+            return
+        }
+        val windowSize = max(1, sampleRate / 100) // 10ms
+        val paddingSamples = windowSize * 3       // giữ lại 30ms đệm tự nhiên
+
+        var startSample = 0
+        var foundStart = false
+        var pos = 0
+        while (pos < length) {
+            val winLen = min(windowSize, length - pos)
+            if (computeRmsDb(buffer, pos, winLen) >= thresholdDb) {
+                startSample = max(0, pos - paddingSamples)
+                foundStart = true
+                break
+            }
+            pos += windowSize
+        }
+
+        if (!foundStart) {
+            outBounds[0] = 0
+            outBounds[1] = 0
+            return
+        }
+
+        var endSample = length
+        pos = length - windowSize
+        while (pos >= startSample) {
+            val safePos = max(0, pos)
+            val winLen = min(windowSize, length - safePos)
+            if (computeRmsDb(buffer, safePos, winLen) >= thresholdDb) {
+                endSample = min(length, safePos + winLen + paddingSamples)
+                break
+            }
+            pos -= windowSize
+        }
+
+        outBounds[0] = startSample
+        outBounds[1] = max(startSample, endSample)
+    }
+
+    fun normalizeRmsInPlace(buffer: ShortArray, offset: Int, length: Int, targetRmsDb: Float) {
+        if (length <= 0) return
+        val currentDb = computeRmsDb(buffer, offset, length)
+        if (currentDb <= MIN_DB + 1f) return
+        val deltaDb = targetRmsDb - currentDb
+        val gain = 10.0f.pow(deltaDb / 20.0f).coerceIn(0.1f, 12.0f)
+        applyGainInPlace(buffer, offset, length, gain)
+    }
+
+    /**
+     * Gắn DynamicsProcessing Limiter ở tầng C++ hệ thống (AudioFlinger) vào AudioTrack.
+     */
+    fun attachLimiter(audioSessionId: Int, settings: AppSettings): DynamicsProcessing? {
+        return runCatching {
+            val config = DynamicsProcessing.Config.Builder(
+                DynamicsProcessing.VARIANT_FAVOR_FREQUENCY_RESOLUTION,
+                1,
+                false, 0,
+                false, 0,
+                false, 0,
+                true
+            ).build()
+
+            DynamicsProcessing(0, audioSessionId, config).apply {
+                val limiter = DynamicsProcessing.Limiter(
+                    true,
+                    true,
+                    0,
+                    settings.limiterAttackMs,
+                    settings.limiterReleaseMs,
+                    LIMITER_RATIO,
+                    settings.limiterCeilingDb,
+                    LIMITER_POST_GAIN_DB
+                )
+                setLimiterAllChannelsTo(limiter)
+                enabled = true
+            }
+        }.getOrNull()
+    }
+
+    fun writeWavFile(file: File, pcm: ShortArray, offset: Int, length: Int, sampleRate: Int = SAMPLE_RATE) {
+        val byteDataLen = length * 2
+        val totalDataLen = byteDataLen + 36
+        val header = ByteArray(44)
+
+        // RIFF header
+        header[0] = 'R'.code.toByte(); header[1] = 'I'.code.toByte()
+        header[2] = 'F'.code.toByte(); header[3] = 'F'.code.toByte()
+        writeIntLE(header, 4, totalDataLen)
+        header[8] = 'W'.code.toByte(); header[9] = 'A'.code.toByte()
+        header[10] = 'V'.code.toByte(); header[11] = 'E'.code.toByte()
+        // fmt chunk
+        header[12] = 'f'.code.toByte(); header[13] = 'm'.code.toByte()
+        header[14] = 't'.code.toByte(); header[15] = ' '.code.toByte()
+        writeIntLE(header, 16, 16) // PCM chunk size
+        writeShortLE(header, 20, 1) // AudioFormat = 1 (PCM)
+        writeShortLE(header, 22, 1) // NumChannels = 1 (Mono)
+        writeIntLE(header, 24, sampleRate)
+        writeIntLE(header, 28, sampleRate * 2) // ByteRate
+        writeShortLE(header, 32, 2) // BlockAlign
+        writeShortLE(header, 34, 16) // BitsPerSample
+        // data chunk
+        header[36] = 'd'.code.toByte(); header[37] = 'a'.code.toByte()
+        header[38] = 't'.code.toByte(); header[39] = 'a'.code.toByte()
+        writeIntLE(header, 40, byteDataLen)
+
+        FileOutputStream(file).use { fos ->
+            fos.write(header)
+            val byteBuf = ByteArray(4096)
+            var idx = offset
+            val end = offset + length
+            while (idx < end) {
+                var bPos = 0
+                while (idx < end && bPos < byteBuf.size) {
+                    val s = pcm[idx].toInt()
+                    byteBuf[bPos++] = (s and 0xFF).toByte()
+                    byteBuf[bPos++] = ((s ushr 8) and 0xFF).toByte()
+                    idx++
+                }
+                fos.write(byteBuf, 0, bPos)
+            }
+        }
+    }
+
+    /**
+     * Đọc file WAV vào outBuffer và tự động resample về targetSampleRate nếu TTS engine xuất khác tần số.
+     * Trả về số lượng sample hợp lệ đã ghi vào outBuffer.
+     */
+    fun readWavIntoBuffer(
+        file: File,
+        outBuffer: ShortArray,
+        targetSampleRate: Int = SAMPLE_RATE
+    ): Int {
+        if (!file.exists()) return 0
+        val bytes = FileInputStream(file).use { it.readBytes() }
+        if (bytes.size < 44) return 0
+
+        var srcChannels = 1
+        var srcSampleRate = targetSampleRate
+        var dataOffset = -1
+        var dataSize = 0
+
+        var pos = 12
+        while (pos + 8 <= bytes.size) {
+            val chunkId = String(bytes, pos, 4, Charsets.US_ASCII)
+            val chunkSize = readIntLE(bytes, pos + 4)
+            val chunkDataStart = pos + 8
+            if (chunkId == "fmt " && chunkDataStart + 16 <= bytes.size) {
+                srcChannels = readShortLE(bytes, chunkDataStart + 2).coerceAtLeast(1)
+                srcSampleRate = readIntLE(bytes, chunkDataStart + 4).coerceAtLeast(8000)
+            } else if (chunkId == "data") {
+                dataOffset = chunkDataStart
+                dataSize = min(chunkSize, bytes.size - chunkDataStart)
+                break
+            }
+            pos = chunkDataStart + chunkSize + (chunkSize and 1)
+        }
+
+        if (dataOffset < 0 || dataSize <= 0) return 0
+
+        val frameBytes = 2 * srcChannels
+        val totalSrcFrames = dataSize / frameBytes
+        if (totalSrcFrames <= 0) return 0
+
+        if (srcSampleRate == targetSampleRate && srcChannels == 1) {
+            val count = min(totalSrcFrames, outBuffer.size)
+            for (i in 0 until count) {
+                val bIdx = dataOffset + i * 2
+                val lo = bytes[bIdx].toInt() and 0xFF
+                val hi = bytes[bIdx + 1].toInt()
+                outBuffer[i] = ((hi shl 8) or lo).toShort()
+            }
+            return count
+        }
+
+        // Linear resample + downmix mono khi TTS engine xuất sample rate khác 24kHz
+        val ratio = srcSampleRate.toDouble() / targetSampleRate.toDouble()
+        val targetCount = min((totalSrcFrames / ratio).toInt(), outBuffer.size)
+        for (i in 0 until targetCount) {
+            val srcPos = i * ratio
+            val idx0 = srcPos.toInt().coerceIn(0, totalSrcFrames - 1)
+            val idx1 = (idx0 + 1).coerceIn(0, totalSrcFrames - 1)
+            val frac = (srcPos - idx0).toFloat()
+
+            val s0 = readMonoFrame(bytes, dataOffset + idx0 * frameBytes, srcChannels)
+            val s1 = readMonoFrame(bytes, dataOffset + idx1 * frameBytes, srcChannels)
+            outBuffer[i] = (s0 + (s1 - s0) * frac).toInt().toShort()
+        }
+        return targetCount
+    }
+
+    private fun readMonoFrame(bytes: ByteArray, offset: Int, channels: Int): Float {
+        var sum = 0f
+        for (c in 0 until channels) {
+            val bIdx = offset + c * 2
+            val lo = bytes[bIdx].toInt() and 0xFF
+            val hi = bytes[bIdx + 1].toInt()
+            sum += ((hi shl 8) or lo).toShort().toFloat()
+        }
+        return sum / channels.toFloat()
+    }
+
+    private fun writeIntLE(buf: ByteArray, offset: Int, value: Int) {
+        buf[offset] = (value and 0xFF).toByte()
+        buf[offset + 1] = ((value ushr 8) and 0xFF).toByte()
+        buf[offset + 2] = ((value ushr 16) and 0xFF).toByte()
+        buf[offset + 3] = ((value ushr 24) and 0xFF).toByte()
+    }
+
+    private fun writeShortLE(buf: ByteArray, offset: Int, value: Int) {
+        buf[offset] = (value and 0xFF).toByte()
+        buf[offset + 1] = ((value ushr 8) and 0xFF).toByte()
+    }
+
+    private fun readIntLE(buf: ByteArray, offset: Int): Int {
+        return (buf[offset].toInt() and 0xFF) or
+            ((buf[offset + 1].toInt() and 0xFF) shl 8) or
+            ((buf[offset + 2].toInt() and 0xFF) shl 16) or
+            ((buf[offset + 3].toInt() and 0xFF) shl 24)
+    }
+
+    private fun readShortLE(buf: ByteArray, offset: Int): Int {
+        return (buf[offset].toInt() and 0xFF) or
+            ((buf[offset + 1].toInt() and 0xFF) shl 8)
+    }
+}
