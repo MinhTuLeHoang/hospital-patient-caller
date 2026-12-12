@@ -12,12 +12,14 @@ import android.os.IBinder
 import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import com.hospital.patientcaller.MainActivity
+import com.hospital.patientcaller.data.AppLogger
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /**
- * ForegroundService siêu nhẹ giữ tiến trình và kết nối âm thanh ổn định suốt ca trực.
+ * ForegroundService siêu nhẹ (chỉ mediaPlayback) giữ tiến trình & kết nối Bluetooth ổn định.
+ * Không dùng loại microphone để tránh Android 14+ SecurityException khi chưa bấm mic.
  */
 class AudioShiftService : Service() {
 
@@ -32,7 +34,15 @@ class AudioShiftService : Service() {
         }
 
         createNotificationChannel()
-        startForeground(NOTIFICATION_ID, buildNotification())
+        val ok = runCatching {
+            startForeground(NOTIFICATION_ID, buildNotification())
+        }.onFailure { e ->
+            AppLogger.error("AudioShiftService", "startForeground thất bại", e)
+            stopSelf()
+        }.isSuccess
+
+        if (!ok) return START_NOT_STICKY
+
         acquireWakeLock()
         _isRunning.value = true
         return START_STICKY
@@ -49,7 +59,8 @@ class AudioShiftService : Service() {
         val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
         wakeLock = pm.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "PatientCaller::ShiftWakeLock").apply {
             setReferenceCounted(false)
-            acquire()
+            // Timeout an toàn 12 giờ (43_200_000 ms) để không kẹt pin vĩnh viễn nếu quên tắt
+            acquire(12L * 60L * 60L * 1000L)
         }
     }
 
@@ -65,10 +76,10 @@ class AudioShiftService : Service() {
             val manager = getSystemService(NotificationManager::class.java)
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Chế độ trực ca",
+                "Giữ nền gọi bệnh nhân",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Giữ kết nối micro và loa Bluetooth ổn định trong ca làm việc"
+                description = "Giữ kết nối loa Bluetooth ổn định khi tắt hoặc chuyển màn hình"
             }
             manager.createNotificationChannel(channel)
         }
@@ -85,12 +96,12 @@ class AudioShiftService : Service() {
         }
 
         return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setContentTitle("Đang trực ca gọi bệnh nhân")
-            .setContentText("Giữ kết nối Bluetooth & micro sẵn sàng")
+            .setContentTitle("Đang giữ nền gọi bệnh nhân")
+            .setContentText("Kết nối loa Bluetooth luôn sẵn sàng")
             .setSmallIcon(android.R.drawable.ic_btn_speak_now)
             .setOngoing(true)
             .setContentIntent(openIntent)
-            .addAction(0, "Tắt trực ca", stopIntent)
+            .addAction(0, "Tắt giữ nền", stopIntent)
             .build()
     }
 
@@ -103,16 +114,22 @@ class AudioShiftService : Service() {
         val isRunning: StateFlow<Boolean> = _isRunning.asStateFlow()
 
         fun start(context: Context) {
-            val intent = Intent(context, AudioShiftService::class.java)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                context.startForegroundService(intent)
-            } else {
-                context.startService(intent)
+            runCatching {
+                val intent = Intent(context, AudioShiftService::class.java)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    context.startForegroundService(intent)
+                } else {
+                    context.startService(intent)
+                }
+            }.onFailure { e ->
+                AppLogger.error("AudioShiftService", "Không thể bật dịch vụ giữ nền", e)
             }
         }
 
         fun stop(context: Context) {
-            context.stopService(Intent(context, AudioShiftService::class.java))
+            runCatching {
+                context.stopService(Intent(context, AudioShiftService::class.java))
+            }
         }
     }
 }

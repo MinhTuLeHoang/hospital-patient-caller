@@ -25,6 +25,7 @@ data class AppSettings(
     val repeatCount: Int = 2,
     val repeatIntervalMs: Long = 1500L,
     val splicePaddingMs: Long = 120L,
+    val leadInSilenceMs: Long = 400L,
 
     // 2. Âm thanh, Khử nhiễu & Limiter (DSP)
     val preferredBluetoothAddress: String = "",
@@ -38,10 +39,11 @@ data class AppSettings(
     val limiterReleaseMs: Float = 60f,
     val silenceTrimThresholdDb: Float = -42f,
 
-    // 3. Giao diện & Treo máy
+    // 3. Giao diện & Giữ nền
     val maxHistoryCount: Int = 10,
     val micTriggerMode: MicTriggerMode = MicTriggerMode.HOLD_TO_TALK,
     val keepScreenOn: Boolean = true,
+    val keepBackgroundService: Boolean = true,
     val dimAfterIdleSeconds: Int = 30,
     val dimBrightnessLevel: Float = 0.01f
 )

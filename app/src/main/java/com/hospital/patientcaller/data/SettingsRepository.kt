@@ -13,9 +13,13 @@ import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
 
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "caller_settings")
@@ -32,6 +36,7 @@ class SettingsRepository(private val context: Context) {
         val REPEAT_COUNT = intPreferencesKey("repeat_count")
         val REPEAT_INTERVAL_MS = longPreferencesKey("repeat_interval_ms")
         val SPLICE_PADDING_MS = longPreferencesKey("splice_padding_ms")
+        val LEAD_IN_SILENCE_MS = longPreferencesKey("lead_in_silence_ms")
 
         val PREFERRED_BT_ADDRESS = stringPreferencesKey("preferred_bt_address")
         val ENABLE_HW_NS = booleanPreferencesKey("enable_hw_ns")
@@ -47,11 +52,14 @@ class SettingsRepository(private val context: Context) {
         val MAX_HISTORY_COUNT = intPreferencesKey("max_history_count")
         val MIC_TRIGGER_MODE = stringPreferencesKey("mic_trigger_mode")
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
+        val KEEP_BACKGROUND_SERVICE = booleanPreferencesKey("keep_background_service")
         val DIM_AFTER_IDLE_SECONDS = intPreferencesKey("dim_after_idle_seconds")
         val DIM_BRIGHTNESS_LEVEL = floatPreferencesKey("dim_brightness_level")
     }
 
     private val defaults = AppSettings()
+    private val _isLoaded = MutableStateFlow(false)
+    val isLoaded: StateFlow<Boolean> = _isLoaded.asStateFlow()
 
     val settingsFlow: StateFlow<AppSettings> = context.settingsDataStore.data
         .map { prefs ->
@@ -63,6 +71,7 @@ class SettingsRepository(private val context: Context) {
                 repeatCount = prefs[Keys.REPEAT_COUNT] ?: defaults.repeatCount,
                 repeatIntervalMs = prefs[Keys.REPEAT_INTERVAL_MS] ?: defaults.repeatIntervalMs,
                 splicePaddingMs = prefs[Keys.SPLICE_PADDING_MS] ?: defaults.splicePaddingMs,
+                leadInSilenceMs = prefs[Keys.LEAD_IN_SILENCE_MS] ?: defaults.leadInSilenceMs,
 
                 preferredBluetoothAddress = prefs[Keys.PREFERRED_BT_ADDRESS] ?: defaults.preferredBluetoothAddress,
                 enableHardwareNoiseSuppressor = prefs[Keys.ENABLE_HW_NS] ?: defaults.enableHardwareNoiseSuppressor,
@@ -82,20 +91,26 @@ class SettingsRepository(private val context: Context) {
                     ?.let { runCatching { MicTriggerMode.valueOf(it) }.getOrNull() }
                     ?: defaults.micTriggerMode,
                 keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: defaults.keepScreenOn,
+                keepBackgroundService = prefs[Keys.KEEP_BACKGROUND_SERVICE] ?: defaults.keepBackgroundService,
                 dimAfterIdleSeconds = prefs[Keys.DIM_AFTER_IDLE_SECONDS] ?: defaults.dimAfterIdleSeconds,
                 dimBrightnessLevel = prefs[Keys.DIM_BRIGHTNESS_LEVEL] ?: defaults.dimBrightnessLevel
             )
         }
+        .onEach { _isLoaded.value = true }
         .stateIn(
             scope = scope,
             started = SharingStarted.Eagerly,
             initialValue = defaults
         )
 
-    suspend fun updateSettings(transform: (AppSettings) -> AppSettings) {
-        val current = settingsFlow.value
-        val updated = transform(current)
-        saveSettings(updated)
+    /**
+     * Đợi DataStore đọc xong từ đĩa trước khi khởi tạo TTS/Audio ở lần mở app đầu tiên.
+     */
+    suspend fun awaitLoaded(): AppSettings {
+        if (!_isLoaded.value) {
+            isLoaded.first { it }
+        }
+        return settingsFlow.value
     }
 
     suspend fun saveSettings(settings: AppSettings) {
@@ -107,6 +122,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.REPEAT_COUNT] = settings.repeatCount.coerceIn(1, 5)
             prefs[Keys.REPEAT_INTERVAL_MS] = settings.repeatIntervalMs.coerceIn(500L, 5000L)
             prefs[Keys.SPLICE_PADDING_MS] = settings.splicePaddingMs.coerceIn(0L, 500L)
+            prefs[Keys.LEAD_IN_SILENCE_MS] = settings.leadInSilenceMs.coerceIn(0L, 1000L)
 
             prefs[Keys.PREFERRED_BT_ADDRESS] = settings.preferredBluetoothAddress
             prefs[Keys.ENABLE_HW_NS] = settings.enableHardwareNoiseSuppressor
@@ -122,6 +138,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.MAX_HISTORY_COUNT] = settings.maxHistoryCount.coerceIn(3, 50)
             prefs[Keys.MIC_TRIGGER_MODE] = settings.micTriggerMode.name
             prefs[Keys.KEEP_SCREEN_ON] = settings.keepScreenOn
+            prefs[Keys.KEEP_BACKGROUND_SERVICE] = settings.keepBackgroundService
             prefs[Keys.DIM_AFTER_IDLE_SECONDS] = settings.dimAfterIdleSeconds.coerceIn(0, 300)
             prefs[Keys.DIM_BRIGHTNESS_LEVEL] = settings.dimBrightnessLevel.coerceIn(0.01f, 0.5f)
         }
