@@ -42,6 +42,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -66,16 +67,18 @@ fun SettingsScreen(
 ) {
     BackHandler(onBack = onBack)
 
+    val palette = LocalAppPalette.current
     var draft by remember(initialSettings) { mutableStateOf(initialSettings) }
 
-    Scaffold(
-        containerColor = MedicalColors.Background,
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MedicalColors.Surface,
-                    titleContentColor = MedicalColors.SlateText
-                ),
+    ThemedPatternBackground {
+        Scaffold(
+            containerColor = Color.Transparent,
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = palette.surface.copy(alpha = 0.92f),
+                        titleContentColor = palette.inkPrimary
+                    ),
                 title = { Text("Cấu hình hệ thống", fontWeight = FontWeight.Bold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
@@ -200,7 +203,7 @@ fun SettingsScreen(
                     Text(
                         text = "Chưa phát hiện loa Bluetooth A2DP/BLE đang kết nối.",
                         fontSize = 13.sp,
-                        color = MedicalColors.SlateMuted
+                        color = palette.inkMuted
                     )
                 } else {
                     FlowRow(
@@ -304,7 +307,13 @@ fun SettingsScreen(
                     onValueChange = { draft = draft.copy(maxHistoryCount = it) }
                 )
 
-                Text("Chế độ bấm nút Micro", fontWeight = FontWeight.Medium)
+                Text("Chế độ giao diện (Theme)", fontWeight = FontWeight.Medium, color = palette.inkPrimary)
+                ThemeSwatchList(
+                    selectedTheme = draft.appTheme,
+                    onSelect = { draft = draft.copy(appTheme = it) }
+                )
+
+                Text("Chế độ bấm nút Micro", fontWeight = FontWeight.Medium, color = palette.inkPrimary)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MicTriggerMode.entries.forEach { mode ->
                         FilterChip(
@@ -375,6 +384,7 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(24.dp))
         }
     }
+    }
 }
 
 @Composable
@@ -382,10 +392,11 @@ private fun SettingsCard(
     title: String,
     content: @Composable () -> Unit
 ) {
+    val palette = LocalAppPalette.current
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MedicalColors.Surface),
-        border = BorderStroke(1.dp, MedicalColors.Border),
+        colors = CardDefaults.cardColors(containerColor = palette.surface.copy(alpha = 0.96f)),
+        border = BorderStroke(1.dp, palette.border),
         shape = RoundedCornerShape(14.dp)
     ) {
         Column(
@@ -396,7 +407,7 @@ private fun SettingsCard(
         ) {
             Text(
                 text = title,
-                color = MedicalColors.TealPrimary,
+                color = palette.primary,
                 fontWeight = FontWeight.Bold,
                 fontSize = 15.sp
             )
@@ -420,7 +431,7 @@ private fun SwitchSetting(
             text = title,
             modifier = Modifier.weight(1f),
             fontSize = 14.sp,
-            color = MedicalColors.SlateText
+            color = LocalAppPalette.current.inkPrimary
         )
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
@@ -439,7 +450,7 @@ private fun FloatSliderSetting(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(text = title, fontSize = 14.sp, color = MedicalColors.SlateText)
+            Text(text = title, fontSize = 14.sp, color = LocalAppPalette.current.inkPrimary)
             Text(text = valueText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
         }
         Slider(
@@ -463,7 +474,7 @@ private fun IntSliderSetting(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(text = title, fontSize = 14.sp, color = MedicalColors.SlateText)
+            Text(text = title, fontSize = 14.sp, color = LocalAppPalette.current.inkPrimary)
             Text(text = valueText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
         }
         Slider(
@@ -488,7 +499,7 @@ private fun LongSliderSetting(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Text(text = title, fontSize = 14.sp, color = MedicalColors.SlateText)
+            Text(text = title, fontSize = 14.sp, color = LocalAppPalette.current.inkPrimary)
             Text(text = valueText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
         }
         Slider(

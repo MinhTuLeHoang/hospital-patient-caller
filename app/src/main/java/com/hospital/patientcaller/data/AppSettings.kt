@@ -12,6 +12,13 @@ enum class MicTriggerMode(val label: String) {
     TAP_TO_TOGGLE("Chạm bật / tắt")
 }
 
+enum class AppThemeId(val title: String, val subtitle: String) {
+    LAVENDER_MIST("Lavender Mist", "Tím phấn dịu mắt & Periwinkle"),
+    BLUSH_PETAL("Blush Petal", "Hồng phấn ngọt ngào & thanh thoát"),
+    WARM_MOCHA("Warm Mocha", "Nâu latte ấm áp & sang trọng"),
+    EDITORIAL_SLATE("Editorial Slate", "Thanh lịch, tối giản & hiện đại")
+}
+
 /**
  * Toàn bộ tham số cấu hình của ứng dụng (Zero Hardcode).
  * Mọi ngưỡng DSP, thời gian chờ, câu mẫu và hành vi UI đều đọc từ đây.
@@ -42,6 +49,7 @@ data class AppSettings(
     // 3. Giao diện & Giữ nền
     val maxHistoryCount: Int = 10,
     val micTriggerMode: MicTriggerMode = MicTriggerMode.HOLD_TO_TALK,
+    val appTheme: AppThemeId = AppThemeId.LAVENDER_MIST,
     val keepScreenOn: Boolean = true,
     val keepBackgroundService: Boolean = true,
     val dimAfterIdleSeconds: Int = 30,
