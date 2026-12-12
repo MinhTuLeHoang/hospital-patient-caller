@@ -1,9 +1,11 @@
 package com.hospital.patientcaller
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.provider.Settings
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -49,9 +51,9 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
 
         setContent {
-            HospitalCallerTheme {
+            val settings by app.settingsRepository.settingsFlow.collectAsState()
+            HospitalCallerTheme(themeId = settings.appTheme) {
                 val scope = rememberCoroutineScope()
-                val settings by app.settingsRepository.settingsFlow.collectAsState()
                 val settingsLoaded by app.settingsRepository.isLoaded.collectAsState()
                 val history by app.historyRepository.history.collectAsState()
                 val btDevices by app.bluetoothRouter.availableDevices.collectAsState()
@@ -181,12 +183,31 @@ class MainActivity : ComponentActivity() {
                                 appVersionName = appVersionName,
                                 settings = settings,
                                 connectedBtDevice = connectedBtDevice,
+                                bluetoothDevices = btDevices,
                                 isRecordingName = isRecordingName,
                                 isLiveIntercomActive = isLiveActive,
                                 isPlayingAnnouncement = isPlayingAnnouncement,
                                 micRmsNormalized = combinedRms,
                                 statusMessage = combinedStatus,
                                 history = history,
+                                onSelectTheme = { themeId ->
+                                    scope.launch {
+                                        app.settingsRepository.saveSettings(settings.copy(appTheme = themeId))
+                                    }
+                                },
+                                onSelectBluetoothDevice = { address ->
+                                    scope.launch {
+                                        app.settingsRepository.saveSettings(
+                                            settings.copy(preferredBluetoothAddress = address)
+                                        )
+                                    }
+                                },
+                                onRefreshBluetooth = { app.bluetoothRouter.refreshDevices() },
+                                onOpenBluetoothSystemSettings = {
+                                    runCatching {
+                                        startActivity(Intent(Settings.ACTION_BLUETOOTH_SETTINGS))
+                                    }
+                                },
                                 onOpenSettings = { currentScreen = AppScreen.SETTINGS },
                                 onStartRecordName = {
                                     if (hasAudioPermission()) {

@@ -51,6 +51,7 @@ class SettingsRepository(private val context: Context) {
 
         val MAX_HISTORY_COUNT = intPreferencesKey("max_history_count")
         val MIC_TRIGGER_MODE = stringPreferencesKey("mic_trigger_mode")
+        val APP_THEME = stringPreferencesKey("app_theme")
         val KEEP_SCREEN_ON = booleanPreferencesKey("keep_screen_on")
         val KEEP_BACKGROUND_SERVICE = booleanPreferencesKey("keep_background_service")
         val DIM_AFTER_IDLE_SECONDS = intPreferencesKey("dim_after_idle_seconds")
@@ -90,6 +91,9 @@ class SettingsRepository(private val context: Context) {
                 micTriggerMode = prefs[Keys.MIC_TRIGGER_MODE]
                     ?.let { runCatching { MicTriggerMode.valueOf(it) }.getOrNull() }
                     ?: defaults.micTriggerMode,
+                appTheme = prefs[Keys.APP_THEME]
+                    ?.let { runCatching { AppThemeId.valueOf(it) }.getOrNull() }
+                    ?: defaults.appTheme,
                 keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: defaults.keepScreenOn,
                 keepBackgroundService = prefs[Keys.KEEP_BACKGROUND_SERVICE] ?: defaults.keepBackgroundService,
                 dimAfterIdleSeconds = prefs[Keys.DIM_AFTER_IDLE_SECONDS] ?: defaults.dimAfterIdleSeconds,
@@ -137,6 +141,7 @@ class SettingsRepository(private val context: Context) {
 
             prefs[Keys.MAX_HISTORY_COUNT] = settings.maxHistoryCount.coerceIn(3, 50)
             prefs[Keys.MIC_TRIGGER_MODE] = settings.micTriggerMode.name
+            prefs[Keys.APP_THEME] = settings.appTheme.name
             prefs[Keys.KEEP_SCREEN_ON] = settings.keepScreenOn
             prefs[Keys.KEEP_BACKGROUND_SERVICE] = settings.keepBackgroundService
             prefs[Keys.DIM_AFTER_IDLE_SECONDS] = settings.dimAfterIdleSeconds.coerceIn(0, 300)

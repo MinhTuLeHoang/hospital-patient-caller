@@ -38,6 +38,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
@@ -60,88 +61,92 @@ fun LogScreen(
 ) {
     BackHandler(onBack = onBack)
 
+    val palette = LocalAppPalette.current
     val clipboard = LocalClipboardManager.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
 
-    Scaffold(
-        containerColor = MedicalColors.Background,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-        topBar = {
-            TopAppBar(
-                colors = TopAppBarDefaults.topAppBarColors(
-                    containerColor = MedicalColors.Surface,
-                    titleContentColor = MedicalColors.SlateText
-                ),
-                title = {
-                    Column {
-                        Text("Nhật ký chẩn đoán", fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                        Text(
-                            "${logs.size} dòng gần nhất",
-                            fontSize = 11.sp,
-                            color = MedicalColors.SlateMuted
-                        )
+    ThemedPatternBackground {
+        Scaffold(
+            containerColor = Color.Transparent,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+            topBar = {
+                TopAppBar(
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = palette.surface.copy(alpha = 0.92f),
+                        titleContentColor = palette.inkPrimary
+                    ),
+                    title = {
+                        Column {
+                            Text("Nhật ký chẩn đoán", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                            Text(
+                                "${logs.size} dòng gần nhất",
+                                fontSize = 11.sp,
+                                color = palette.inkMuted
+                            )
+                        }
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Quay lại",
+                                tint = palette.inkPrimary
+                            )
+                        }
+                    },
+                    actions = {
+                        TextButton(
+                            onClick = {
+                                onClearAll()
+                                scope.launch { snackbarHostState.showSnackbar("Đã xóa toàn bộ log") }
+                            },
+                            enabled = logs.isNotEmpty()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteSweep,
+                                contentDescription = "Xóa tất cả",
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Xóa hết")
+                        }
                     }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = "Quay lại"
-                        )
-                    }
-                },
-                actions = {
-                    TextButton(
-                        onClick = {
-                            onClearAll()
-                            scope.launch { snackbarHostState.showSnackbar("Đã xóa toàn bộ log") }
-                        },
-                        enabled = logs.isNotEmpty()
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.DeleteSweep,
-                            contentDescription = "Xóa tất cả",
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Xóa hết")
-                    }
-                }
-            )
-        }
-    ) { innerPadding ->
-        if (logs.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "Chưa có cảnh báo hoặc lỗi nào được ghi nhận.",
-                    color = MedicalColors.SlateMuted,
-                    fontSize = 14.sp
                 )
             }
-        } else {
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(innerPadding),
-                contentPadding = PaddingValues(12.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(logs, key = { it.id }) { entry ->
-                    LogEntryRow(
-                        entry = entry,
-                        onCopy = {
-                            clipboard.setText(AnnotatedString(entry.formatLine()))
-                            scope.launch {
-                                snackbarHostState.showSnackbar("Đã copy dòng log")
-                            }
-                        }
+        ) { innerPadding ->
+            if (logs.isEmpty()) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = "Chưa có cảnh báo hoặc lỗi nào được ghi nhận.",
+                        color = palette.inkMuted,
+                        fontSize = 14.sp
                     )
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(innerPadding),
+                    contentPadding = PaddingValues(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    items(logs, key = { it.id }) { entry ->
+                        LogEntryRow(
+                            entry = entry,
+                            onCopy = {
+                                clipboard.setText(AnnotatedString(entry.formatLine()))
+                                scope.launch {
+                                    snackbarHostState.showSnackbar("Đã copy dòng log")
+                                }
+                            }
+                        )
+                    }
                 }
             }
         }
@@ -153,20 +158,21 @@ private fun LogEntryRow(
     entry: LogEntry,
     onCopy: () -> Unit
 ) {
+    val palette = LocalAppPalette.current
     val timeText = remember(entry.timestampMs) {
         SimpleDateFormat("HH:mm:ss.SSS", Locale.getDefault()).format(Date(entry.timestampMs))
     }
     val (badgeBg, badgeText) = when (entry.level) {
-        LogLevel.ERROR -> MedicalColors.ErrorBg to MedicalColors.ErrorText
-        LogLevel.WARN -> MedicalColors.WarnBg to MedicalColors.WarnText
-        LogLevel.INFO -> MedicalColors.InfoBg to MedicalColors.InfoText
+        LogLevel.ERROR -> palette.errorBg to palette.errorText
+        LogLevel.WARN -> palette.warnBg to palette.warnText
+        LogLevel.INFO -> palette.infoBg to palette.infoText
     }
 
     Card(
         modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = MedicalColors.Surface),
-        border = BorderStroke(1.dp, MedicalColors.Border),
-        shape = RoundedCornerShape(10.dp)
+        colors = CardDefaults.cardColors(containerColor = palette.surface.copy(alpha = 0.96f)),
+        border = BorderStroke(1.dp, palette.border),
+        shape = RoundedCornerShape(12.dp)
     ) {
         Row(
             modifier = Modifier
@@ -198,26 +204,26 @@ private fun LogEntryRow(
                         text = entry.tag,
                         fontSize = 12.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = MedicalColors.SlateDark
+                        color = palette.inkSecondary
                     )
                     Text(
                         text = timeText,
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
-                        color = MedicalColors.SlateMuted
+                        color = palette.inkMuted
                     )
                 }
                 Text(
                     text = entry.message,
                     fontSize = 13.sp,
-                    color = MedicalColors.SlateText
+                    color = palette.inkPrimary
                 )
             }
             IconButton(onClick = onCopy) {
                 Icon(
                     imageVector = Icons.Default.ContentCopy,
                     contentDescription = "Copy dòng log",
-                    tint = MedicalColors.SlateMuted,
+                    tint = palette.inkMuted,
                     modifier = Modifier.size(18.dp)
                 )
             }
