@@ -89,9 +89,9 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
-                LaunchedEffect(localHintMessage) {
+                LaunchedEffect(localHintMessage, settings.statusMessageDurationSeconds) {
                     if (localHintMessage != null) {
-                        delay(3500L)
+                        delay(settings.statusMessageDurationSeconds.coerceIn(1, 15) * 1000L)
                         localHintMessage = null
                     }
                 }
@@ -257,6 +257,16 @@ class MainActivity : ComponentActivity() {
                                 onUpdateCallStatus = { id, status ->
                                     scope.launch {
                                         app.historyRepository.updateStatus(id, status)
+                                    }
+                                },
+                                onDeleteRecord = { record ->
+                                    scope.launch {
+                                        app.historyRepository.deleteRecord(record.id)
+                                    }
+                                },
+                                onClearAllHistory = {
+                                    scope.launch {
+                                        app.historyRepository.clearAll()
                                     }
                                 }
                             )

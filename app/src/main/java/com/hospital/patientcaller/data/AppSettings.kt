@@ -45,6 +45,7 @@ data class AppSettings(
     val sttAutoApproveSeconds: Int = 3,
     val noiseReductionLevel: NoiseReductionLevel = NoiseReductionLevel.MEDIUM,
     val micGainFactor: Float = 2.0f,
+    val enableVoiceNormalization: Boolean = true,
     val targetRmsDb: Float = -14f,
     val limiterCeilingDb: Float = -3f,
     val limiterAttackMs: Float = 5f,
@@ -58,5 +59,6 @@ data class AppSettings(
     val keepScreenOn: Boolean = true,
     val keepBackgroundService: Boolean = true,
     val dimAfterIdleSeconds: Int = 30,
-    val dimBrightnessLevel: Float = 0.01f
+    val dimBrightnessLevel: Float = 0.01f,
+    val statusMessageDurationSeconds: Int = 5
 )

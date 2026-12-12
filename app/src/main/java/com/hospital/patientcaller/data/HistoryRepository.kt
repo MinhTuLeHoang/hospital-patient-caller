@@ -149,6 +149,18 @@ class HistoryRepository(private val context: Context) {
         }
     }
 
+    suspend fun deleteRecord(id: String) = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val target = _history.value.firstOrNull { it.id == id }
+            if (target != null) {
+                runCatching { File(target.wavFilePath).delete() }
+            }
+            val updated = _history.value.filterNot { it.id == id }
+            _history.value = updated
+            persistToDisk(updated)
+        }
+    }
+
     suspend fun clearAll() = withContext(Dispatchers.IO) {
         mutex.withLock {
             _history.value.forEach { item -> runCatching { File(item.wavFilePath).delete() } }

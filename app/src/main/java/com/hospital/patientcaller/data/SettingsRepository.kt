@@ -48,6 +48,7 @@ class SettingsRepository(private val context: Context) {
         val STT_AUTO_APPROVE_SECONDS = intPreferencesKey("stt_auto_approve_seconds")
         val NOISE_REDUCTION_LEVEL = stringPreferencesKey("noise_reduction_level")
         val MIC_GAIN_FACTOR = floatPreferencesKey("mic_gain_factor")
+        val ENABLE_VOICE_NORMALIZATION = booleanPreferencesKey("enable_voice_normalization")
         val TARGET_RMS_DB = floatPreferencesKey("target_rms_db")
         val LIMITER_CEILING_DB = floatPreferencesKey("limiter_ceiling_db")
         val LIMITER_ATTACK_MS = floatPreferencesKey("limiter_attack_ms")
@@ -61,6 +62,7 @@ class SettingsRepository(private val context: Context) {
         val KEEP_BACKGROUND_SERVICE = booleanPreferencesKey("keep_background_service")
         val DIM_AFTER_IDLE_SECONDS = intPreferencesKey("dim_after_idle_seconds")
         val DIM_BRIGHTNESS_LEVEL = floatPreferencesKey("dim_brightness_level")
+        val STATUS_MESSAGE_DURATION_SEC = intPreferencesKey("status_message_duration_sec")
     }
 
     private val defaults = AppSettings()
@@ -91,6 +93,7 @@ class SettingsRepository(private val context: Context) {
                     ?.let { runCatching { NoiseReductionLevel.valueOf(it) }.getOrNull() }
                     ?: defaults.noiseReductionLevel,
                 micGainFactor = prefs[Keys.MIC_GAIN_FACTOR] ?: defaults.micGainFactor,
+                enableVoiceNormalization = prefs[Keys.ENABLE_VOICE_NORMALIZATION] ?: defaults.enableVoiceNormalization,
                 targetRmsDb = prefs[Keys.TARGET_RMS_DB] ?: defaults.targetRmsDb,
                 limiterCeilingDb = prefs[Keys.LIMITER_CEILING_DB] ?: defaults.limiterCeilingDb,
                 limiterAttackMs = prefs[Keys.LIMITER_ATTACK_MS] ?: defaults.limiterAttackMs,
@@ -107,7 +110,8 @@ class SettingsRepository(private val context: Context) {
                 keepScreenOn = prefs[Keys.KEEP_SCREEN_ON] ?: defaults.keepScreenOn,
                 keepBackgroundService = prefs[Keys.KEEP_BACKGROUND_SERVICE] ?: defaults.keepBackgroundService,
                 dimAfterIdleSeconds = prefs[Keys.DIM_AFTER_IDLE_SECONDS] ?: defaults.dimAfterIdleSeconds,
-                dimBrightnessLevel = prefs[Keys.DIM_BRIGHTNESS_LEVEL] ?: defaults.dimBrightnessLevel
+                dimBrightnessLevel = prefs[Keys.DIM_BRIGHTNESS_LEVEL] ?: defaults.dimBrightnessLevel,
+                statusMessageDurationSeconds = prefs[Keys.STATUS_MESSAGE_DURATION_SEC] ?: defaults.statusMessageDurationSeconds
             )
         }
         .onEach { _isLoaded.value = true }
@@ -148,6 +152,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.STT_AUTO_APPROVE_SECONDS] = settings.sttAutoApproveSeconds.coerceIn(0, 10)
             prefs[Keys.NOISE_REDUCTION_LEVEL] = settings.noiseReductionLevel.name
             prefs[Keys.MIC_GAIN_FACTOR] = settings.micGainFactor.coerceIn(1.0f, 6.0f)
+            prefs[Keys.ENABLE_VOICE_NORMALIZATION] = settings.enableVoiceNormalization
             prefs[Keys.TARGET_RMS_DB] = settings.targetRmsDb.coerceIn(-25f, -6f)
             prefs[Keys.LIMITER_CEILING_DB] = settings.limiterCeilingDb.coerceIn(-15f, 0f)
             prefs[Keys.LIMITER_ATTACK_MS] = settings.limiterAttackMs.coerceIn(1f, 50f)
@@ -161,6 +166,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.KEEP_BACKGROUND_SERVICE] = settings.keepBackgroundService
             prefs[Keys.DIM_AFTER_IDLE_SECONDS] = settings.dimAfterIdleSeconds.coerceIn(0, 300)
             prefs[Keys.DIM_BRIGHTNESS_LEVEL] = settings.dimBrightnessLevel.coerceIn(0.01f, 0.5f)
+            prefs[Keys.STATUS_MESSAGE_DURATION_SEC] = settings.statusMessageDurationSeconds.coerceIn(1, 15)
         }
     }
 

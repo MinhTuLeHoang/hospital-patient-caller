@@ -114,6 +114,7 @@ class HybridAnnouncerEngine(
     private var activeRecord: AudioRecord? = null
     @Volatile
     private var keepCapturingAudio = false
+    private var captureStartedSignal: CompletableDeferred<Unit>? = null
     private var recordJob: Job? = null
     private var playbackJob: Job? = null
     private var clearMessageJob: Job? = null
@@ -183,7 +184,7 @@ class HybridAnnouncerEngine(
     }
 
     suspend fun ensureTemplatesRendered(settings: AppSettings) {
-        val key = "${settings.prefixText}|${settings.suffixText}|${settings.ttsSpeechRate}|${settings.ttsPitch}|${settings.targetRmsDb}"
+        val key = "${settings.prefixText}|${settings.suffixText}|${settings.ttsSpeechRate}|${settings.ttsPitch}|${settings.enableVoiceNormalization}|${settings.targetRmsDb}"
         if (lastRenderedKey == null && ttsKeyFile.exists()) {
             lastRenderedKey = runCatching { ttsKeyFile.readText() }.getOrNull()
         }
@@ -217,14 +218,18 @@ class HybridAnnouncerEngine(
 
         prefixSampleCount = if (settings.prefixText.isNotBlank() && prefixFile.exists()) {
             val count = PcmAudioProcessor.readWavIntoBuffer(prefixFile, prefixBuffer, PcmAudioProcessor.SAMPLE_RATE)
-            PcmAudioProcessor.normalizeRmsInPlace(prefixBuffer, 0, count, settings.targetRmsDb)
+            if (settings.enableVoiceNormalization) {
+                PcmAudioProcessor.normalizeRmsInPlace(prefixBuffer, 0, count, settings.targetRmsDb)
+            }
             count
         } else {
             0
         }
         suffixSampleCount = if (settings.suffixText.isNotBlank() && suffixFile.exists()) {
             val count = PcmAudioProcessor.readWavIntoBuffer(suffixFile, suffixBuffer, PcmAudioProcessor.SAMPLE_RATE)
-            PcmAudioProcessor.normalizeRmsInPlace(suffixBuffer, 0, count, settings.targetRmsDb)
+            if (settings.enableVoiceNormalization) {
+                PcmAudioProcessor.normalizeRmsInPlace(suffixBuffer, 0, count, settings.targetRmsDb)
+            }
             count
         } else {
             0
@@ -255,10 +260,13 @@ class HybridAnnouncerEngine(
 
     @SuppressLint("MissingPermission")
     fun startRecordingName() {
-        if (_isRecordingName.value) return
+        if (_isRecordingName.value || recordJob?.isActive == true) return
         stopPlayback()
         clearStatusMessage()
         recordedSampleCount = 0
+        _isRecordingName.value = true
+        val startedSignal = CompletableDeferred<Unit>()
+        captureStartedSignal = startedSignal
 
         val prevRecordJob = recordJob
         recordJob = scope.launch {
@@ -270,6 +278,7 @@ class HybridAnnouncerEngine(
                     val opened = openAudioRecordWithFallback() ?: run {
                         emitStatus("Không thể mở micro.")
                         AppLogger.error("HybridRecord", "Tất cả sample rate AudioRecord đều thất bại")
+                        startedSignal.complete(Unit)
                         return@withMicLock
                     }
                     audioRecord = opened.first
@@ -290,7 +299,7 @@ class HybridAnnouncerEngine(
 
                     audioRecord.startRecording()
                     keepCapturingAudio = true
-                    _isRecordingName.value = true
+                    startedSignal.complete(Unit)
 
                     while (isActive && keepCapturingAudio && recordedSampleCount < maxRecordSamples) {
                         val remaining = maxRecordSamples - recordedSampleCount
@@ -338,6 +347,7 @@ class HybridAnnouncerEngine(
                     emitStatus(e.message ?: "Lỗi ghi âm tên bệnh nhân")
                     AppLogger.error("HybridRecord", "Lỗi ghi âm tên bệnh nhân", e)
                 } finally {
+                    startedSignal.complete(Unit)
                     keepCapturingAudio = false
                     _isRecordingName.value = false
                     _micRmsNormalized.value = 0f
@@ -389,17 +399,22 @@ class HybridAnnouncerEngine(
 
         scope.launch {
             val settings = settingsRepository.awaitLoaded()
-            // Thu thêm một khoảng ngắn sau khi buông tay để âm cuối (vd chữ "A") không bị cắt ngang
-            if (settings.tailCaptureMs > 0L && keepCapturingAudio) {
-                delay(settings.tailCaptureMs)
+            // Đợi AudioRecord khởi động xong (tránh trường hợp nói tên ngắn 2 chữ như "Lê Phát" bị hụt do HAL warmup)
+            withTimeoutOrNull(1500L) { captureStartedSignal?.await() }
+            // Thu thêm một khoảng ngắn sau khi buông tay để âm cuối không bị cắt ngang
+            val tailMs = settings.tailCaptureMs.coerceAtLeast(120L)
+            if (keepCapturingAudio) {
+                delay(tailMs)
             }
             keepCapturingAudio = false
             runCatching { activeRecord?.stop() }
             recordJob?.join()
             val totalRecorded = recordedSampleCount
-            if (totalRecorded <= PcmAudioProcessor.SAMPLE_RATE / 10) {
+            val minSamples = PcmAudioProcessor.SAMPLE_RATE / 25 // 40ms
+            if (totalRecorded <= minSamples) {
+                val ms = (totalRecorded * 1000) / PcmAudioProcessor.SAMPLE_RATE
                 emitStatus("Đoạn ghi âm quá ngắn.")
-                AppLogger.warn("HybridRecord", "Đoạn ghi âm quá ngắn ($totalRecorded samples)")
+                AppLogger.warn("HybridRecord", "Đoạn ghi âm quá ngắn (${ms}ms / $totalRecorded samples)")
                 return@launch
             }
             // Kích gain tạm thời để phát hiện tiếng nói rõ hơn khi trim, sau đó chuẩn hóa về targetRmsDb
@@ -419,7 +434,7 @@ class HybridAnnouncerEngine(
             )
             val trimStart = trimBounds[0]
             val trimLength = trimBounds[1] - trimStart
-            if (trimLength <= PcmAudioProcessor.SAMPLE_RATE / 15) {
+            if (trimLength <= PcmAudioProcessor.SAMPLE_RATE / 25) {
                 emitStatus("Không phát hiện giọng nói.")
                 AppLogger.warn(
                     "HybridRecord",
@@ -428,12 +443,14 @@ class HybridAnnouncerEngine(
                 return@launch
             }
 
-            PcmAudioProcessor.normalizeRmsInPlace(
-                buffer = recordBuffer,
-                offset = trimStart,
-                length = trimLength,
-                targetRmsDb = settings.targetRmsDb
-            )
+            if (settings.enableVoiceNormalization) {
+                PcmAudioProcessor.normalizeRmsInPlace(
+                    buffer = recordBuffer,
+                    offset = trimStart,
+                    length = trimLength,
+                    targetRmsDb = settings.targetRmsDb
+                )
+            }
 
             val finalLength = PcmAudioProcessor.timeStretchOla(
                 src = recordBuffer,
@@ -706,7 +723,9 @@ class HybridAnnouncerEngine(
         runCatching { tempFile.delete() }
         if (loadedSamples <= 0) return
 
-        PcmAudioProcessor.normalizeRmsInPlace(replayBuffer, 0, loadedSamples, settings.targetRmsDb)
+        if (settings.enableVoiceNormalization) {
+            PcmAudioProcessor.normalizeRmsInPlace(replayBuffer, 0, loadedSamples, settings.targetRmsDb)
+        }
 
         val leadInSamples = ((settings.leadInSilenceMs * PcmAudioProcessor.SAMPLE_RATE) / 1000L)
             .toInt()
@@ -957,7 +976,9 @@ class HybridAnnouncerEngine(
         _statusMessage.value = msg
         clearMessageJob?.cancel()
         clearMessageJob = scope.launch {
-            delay(3500L)
+            val durationMs = settingsRepository.settingsFlow.value.statusMessageDurationSeconds
+                .coerceIn(1, 15) * 1000L
+            delay(durationMs)
             if (_statusMessage.value == msg) {
                 _statusMessage.value = null
             }

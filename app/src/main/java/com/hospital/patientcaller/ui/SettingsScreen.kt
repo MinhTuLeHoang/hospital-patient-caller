@@ -293,6 +293,12 @@ fun SettingsScreen(
                     onValueChange = { draft = draft.copy(micGainFactor = it) }
                 )
 
+                SwitchSetting(
+                    title = "Cân bằng âm lượng giọng nói (Chuẩn hóa RMS)",
+                    checked = draft.enableVoiceNormalization,
+                    onCheckedChange = { draft = draft.copy(enableVoiceNormalization = it) }
+                )
+
                 FloatSliderSetting(
                     title = "Mức cân bằng âm lượng (Target RMS)",
                     valueText = "${draft.targetRmsDb.roundToInt()} dBFS",
@@ -387,6 +393,14 @@ fun SettingsScreen(
                     value = draft.dimBrightnessLevel,
                     valueRange = 0.01f..0.5f,
                     onValueChange = { draft = draft.copy(dimBrightnessLevel = it) }
+                )
+
+                IntSliderSetting(
+                    title = "Thời gian hiện thông báo lỗi/trạng thái",
+                    valueText = "${draft.statusMessageDurationSeconds} giây",
+                    value = draft.statusMessageDurationSeconds,
+                    valueRange = 1..15,
+                    onValueChange = { draft = draft.copy(statusMessageDurationSeconds = it) }
                 )
             }
 

@@ -237,7 +237,9 @@ class LiveIntercomEngine(
         _errorMessage.value = msg
         clearErrorJob?.cancel()
         clearErrorJob = scope.launch {
-            delay(3500L)
+            val durationMs = settingsRepository.settingsFlow.value.statusMessageDurationSeconds
+                .coerceIn(1, 15) * 1000L
+            delay(durationMs)
             if (_errorMessage.value == msg) {
                 _errorMessage.value = null
             }
