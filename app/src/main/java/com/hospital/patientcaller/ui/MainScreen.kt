@@ -40,6 +40,8 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothDisabled
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.RecordVoiceOver
@@ -61,10 +63,13 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
+import androidx.compose.material3.SwipeToDismissBox
+import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
+import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -124,12 +129,15 @@ fun MainScreen(
     onStopLiveIntercom: () -> Unit,
     onStopPlayback: () -> Unit,
     onReplayCall: (PatientCallRecord) -> Unit,
-    onUpdateCallStatus: (String, CallStatus) -> Unit
+    onUpdateCallStatus: (String, CallStatus) -> Unit,
+    onDeleteRecord: (PatientCallRecord) -> Unit,
+    onClearAllHistory: () -> Unit
 ) {
     val palette = LocalAppPalette.current
     val isMicActive = isRecordingName || isLiveIntercomActive
     val isSpeakerActive = isPlayingAnnouncement || isLiveIntercomActive
     var showBluetoothDialog by remember { mutableStateOf(false) }
+    var showClearAllDialog by remember { mutableStateOf(false) }
 
     val topBarBg = if (connectedBtDevice == null) {
         palette.warnBg.copy(alpha = 0.92f)
@@ -284,17 +292,35 @@ fun MainScreen(
                         fontSize = 14.sp,
                         color = palette.inkPrimary
                     )
-                    Surface(
-                        color = palette.subtle,
-                        shape = RoundedCornerShape(12.dp)
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text(
-                            text = "${history.size}/${settings.maxHistoryCount}",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = palette.inkSecondary,
-                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp)
-                        )
+                        Surface(
+                            color = palette.subtle,
+                            shape = RoundedCornerShape(12.dp)
+                        ) {
+                            Text(
+                                text = "${history.size}/${settings.maxHistoryCount}",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.inkSecondary,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp)
+                            )
+                        }
+                        if (history.isNotEmpty()) {
+                            IconButton(
+                                onClick = { showClearAllDialog = true },
+                                modifier = Modifier.size(32.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DeleteSweep,
+                                    contentDescription = "Xóa toàn bộ lịch sử",
+                                    tint = palette.inkMuted,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
                     }
                 }
 
@@ -331,13 +357,20 @@ fun MainScreen(
                         contentPadding = PaddingValues(vertical = 2.dp)
                     ) {
                         items(history, key = { it.id }) { record ->
-                            PatientHistoryCard(
-                                record = record,
-                                isCurrentlyPlaying = activePlayingId == record.id,
-                                isQueued = queuedIds.contains(record.id),
-                                onReplay = { onReplayCall(record) },
-                                onStatusChange = { status -> onUpdateCallStatus(record.id, status) }
-                            )
+                            val isPlaying = activePlayingId == record.id
+                            SwipeableHistoryItem(
+                                modifier = Modifier.animateItem(),
+                                canSwipe = !isPlaying,
+                                onDelete = { onDeleteRecord(record) }
+                            ) {
+                                PatientHistoryCard(
+                                    record = record,
+                                    isCurrentlyPlaying = isPlaying,
+                                    isQueued = queuedIds.contains(record.id),
+                                    onReplay = { onReplayCall(record) },
+                                    onStatusChange = { status -> onUpdateCallStatus(record.id, status) }
+                                )
+                            }
                         }
                     }
                 }
@@ -514,7 +547,7 @@ fun MainScreen(
                     Text("Dùng giọng thu", color = palette.inkSecondary)
                 }
             },
-            confirmButton = {
+                confirmButton = {
                 Button(
                     onClick = { onApproveAiPreview(editedName) },
                     colors = ButtonDefaults.buttonColors(containerColor = palette.primary)
@@ -532,6 +565,113 @@ fun MainScreen(
             }
         )
     }
+
+    if (showClearAllDialog) {
+        AlertDialog(
+            onDismissRequest = { showClearAllDialog = false },
+            containerColor = palette.surface,
+            title = {
+                Text(
+                    text = "Xóa toàn bộ lịch sử?",
+                    fontWeight = FontWeight.Bold,
+                    color = palette.inkPrimary
+                )
+            },
+            text = {
+                Text(
+                    text = "Toàn bộ ${history.size} lượt gọi và file ghi âm đã lưu sẽ bị xóa.",
+                    fontSize = 14.sp,
+                    color = palette.inkSecondary
+                )
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearAllDialog = false }) {
+                    Text("Hủy", color = palette.inkSecondary)
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showClearAllDialog = false
+                        onClearAllHistory()
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = palette.micActive,
+                        contentColor = Color.White
+                    )
+                ) {
+                    Text("Xóa tất cả", fontWeight = FontWeight.Bold)
+                }
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun SwipeableHistoryItem(
+    modifier: Modifier = Modifier,
+    canSwipe: Boolean,
+    onDelete: () -> Unit,
+    content: @Composable () -> Unit
+) {
+    val palette = LocalAppPalette.current
+    val currentOnDelete by rememberUpdatedState(onDelete)
+    val dismissState = rememberSwipeToDismissBoxState(
+        confirmValueChange = { value ->
+            if (value == SwipeToDismissBoxValue.EndToStart && canSwipe) {
+                currentOnDelete()
+                true
+            } else {
+                false
+            }
+        }
+    )
+
+    SwipeToDismissBox(
+        state = dismissState,
+        modifier = modifier,
+        enableDismissFromStartToEnd = false,
+        enableDismissFromEndToStart = canSwipe,
+        backgroundContent = {
+            val isTriggered = dismissState.targetValue == SwipeToDismissBoxValue.EndToStart
+            val bgColor by animateColorAsState(
+                targetValue = if (isTriggered) palette.micActive else palette.errorBg,
+                label = "swipeDeleteBg"
+            )
+            val contentColor by animateColorAsState(
+                targetValue = if (isTriggered) Color.White else palette.errorText,
+                label = "swipeDeleteContent"
+            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(bgColor)
+                    .padding(horizontal = 20.dp),
+                contentAlignment = Alignment.CenterEnd
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DeleteOutline,
+                        contentDescription = "Xóa",
+                        tint = contentColor,
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "Xóa",
+                        color = contentColor,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 14.sp
+                    )
+                }
+            }
+        },
+        content = { content() }
+    )
 }
 
 /**
