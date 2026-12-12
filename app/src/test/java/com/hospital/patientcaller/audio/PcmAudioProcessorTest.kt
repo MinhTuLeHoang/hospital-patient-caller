@@ -76,4 +76,15 @@ class PcmAudioProcessorTest {
             tempFile.delete()
         }
     }
+
+    @Test
+    fun `timeStretchOla scales duration without exceeding bounds`() {
+        val src = ShortArray(24000) { i -> ((i % 200) * 50).toShort() } // 1s @ 24kHz
+        val dst = ShortArray(48000)
+        val fastLen = PcmAudioProcessor.timeStretchOla(src, 0, src.size, 1.25f, 24000, dst)
+        assertTrue("1.25x speed should shorten audio ($fastLen < ${src.size})", fastLen < src.size)
+
+        val slowLen = PcmAudioProcessor.timeStretchOla(src, 0, src.size, 0.8f, 24000, dst)
+        assertTrue("0.8x speed should lengthen audio ($slowLen > ${src.size})", slowLen > src.size)
+    }
 }

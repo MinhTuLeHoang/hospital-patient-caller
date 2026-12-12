@@ -6,6 +6,7 @@ import com.hospital.patientcaller.audio.BluetoothRouter
 import com.hospital.patientcaller.audio.HybridAnnouncerEngine
 import com.hospital.patientcaller.audio.LiveIntercomEngine
 import com.hospital.patientcaller.audio.NoiseFilterProcessor
+import com.hospital.patientcaller.audio.PatientNameTranscriber
 import com.hospital.patientcaller.data.HistoryRepository
 import com.hospital.patientcaller.data.SettingsRepository
 
@@ -36,6 +37,13 @@ class CallerApplication : Application() {
         AudioSessionCoordinator()
     }
 
+    val patientNameTranscriber: PatientNameTranscriber by lazy {
+        PatientNameTranscriber(
+            context = applicationContext,
+            historyRepository = historyRepository
+        )
+    }
+
     val liveIntercomEngine: LiveIntercomEngine by lazy {
         LiveIntercomEngine(
             settingsRepository = settingsRepository,
@@ -52,7 +60,8 @@ class CallerApplication : Application() {
             historyRepository = historyRepository,
             bluetoothRouter = bluetoothRouter,
             noiseFilterProcessor = noiseFilterProcessor,
-            coordinator = audioSessionCoordinator
+            coordinator = audioSessionCoordinator,
+            patientNameTranscriber = patientNameTranscriber
         )
     }
 }

@@ -62,6 +62,10 @@ class MainActivity : ComponentActivity() {
 
                 val isRecordingName by app.hybridAnnouncerEngine.isRecordingName.collectAsState()
                 val isPlayingAnnouncement by app.hybridAnnouncerEngine.isPlayingAnnouncement.collectAsState()
+                val activePlayingId by app.hybridAnnouncerEngine.activePlayingId.collectAsState()
+                val queuedIds by app.hybridAnnouncerEngine.queuedIds.collectAsState()
+                val isTranscribing by app.hybridAnnouncerEngine.isTranscribing.collectAsState()
+                val pendingPreview by app.hybridAnnouncerEngine.pendingPreview.collectAsState()
                 val announcerRms by app.hybridAnnouncerEngine.micRmsNormalized.collectAsState()
                 val announcerStatus by app.hybridAnnouncerEngine.statusMessage.collectAsState()
 
@@ -132,7 +136,12 @@ class MainActivity : ComponentActivity() {
                 }
 
                 val combinedRms = if (isLiveActive) liveRms else announcerRms
-                val combinedStatus = localHintMessage ?: liveError ?: announcerStatus
+                val combinedStatus = when {
+                    isTranscribing -> "Đang nhận diện tên bệnh nhân..."
+                    localHintMessage != null -> localHintMessage
+                    liveError != null -> liveError
+                    else -> announcerStatus
+                }
                 val isBusy = isRecordingName || isLiveActive || isPlayingAnnouncement
                 val appVersionName = remember {
                     runCatching {
@@ -187,13 +196,20 @@ class MainActivity : ComponentActivity() {
                                 isRecordingName = isRecordingName,
                                 isLiveIntercomActive = isLiveActive,
                                 isPlayingAnnouncement = isPlayingAnnouncement,
+                                activePlayingId = activePlayingId,
+                                queuedIds = queuedIds,
+                                pendingPreview = pendingPreview,
                                 micRmsNormalized = combinedRms,
                                 statusMessage = combinedStatus,
                                 history = history,
-                                onSelectTheme = { themeId ->
-                                    scope.launch {
-                                        app.settingsRepository.saveSettings(settings.copy(appTheme = themeId))
-                                    }
+                                onApproveAiPreview = { edited ->
+                                    app.hybridAnnouncerEngine.approveAiPreview(edited)
+                                },
+                                onRejectAiPreview = {
+                                    app.hybridAnnouncerEngine.rejectAiPreviewToHybrid()
+                                },
+                                onPauseAiPreviewCountdown = {
+                                    app.hybridAnnouncerEngine.pausePreviewCountdown()
                                 },
                                 onSelectBluetoothDevice = { address ->
                                     scope.launch {

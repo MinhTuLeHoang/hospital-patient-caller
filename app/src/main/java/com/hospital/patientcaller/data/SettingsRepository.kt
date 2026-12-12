@@ -33,14 +33,19 @@ class SettingsRepository(private val context: Context) {
         val SUFFIX_TEXT = stringPreferencesKey("suffix_text")
         val TTS_SPEECH_RATE = floatPreferencesKey("tts_speech_rate")
         val TTS_PITCH = floatPreferencesKey("tts_pitch")
+        val RECORDED_VOICE_SPEED = floatPreferencesKey("recorded_voice_speed")
         val REPEAT_COUNT = intPreferencesKey("repeat_count")
         val REPEAT_INTERVAL_MS = longPreferencesKey("repeat_interval_ms")
         val SPLICE_PADDING_MS = longPreferencesKey("splice_padding_ms")
         val LEAD_IN_SILENCE_MS = longPreferencesKey("lead_in_silence_ms")
+        val TAIL_CAPTURE_MS = longPreferencesKey("tail_capture_ms")
 
         val PREFERRED_BT_ADDRESS = stringPreferencesKey("preferred_bt_address")
         val ENABLE_HW_NS = booleanPreferencesKey("enable_hw_ns")
         val ENABLE_AEC = booleanPreferencesKey("enable_aec")
+        val ENABLE_STT = booleanPreferencesKey("enable_stt")
+        val ENABLE_AI_FULL_READ = booleanPreferencesKey("enable_ai_full_read")
+        val STT_AUTO_APPROVE_SECONDS = intPreferencesKey("stt_auto_approve_seconds")
         val NOISE_REDUCTION_LEVEL = stringPreferencesKey("noise_reduction_level")
         val MIC_GAIN_FACTOR = floatPreferencesKey("mic_gain_factor")
         val TARGET_RMS_DB = floatPreferencesKey("target_rms_db")
@@ -69,14 +74,19 @@ class SettingsRepository(private val context: Context) {
                 suffixText = prefs[Keys.SUFFIX_TEXT] ?: defaults.suffixText,
                 ttsSpeechRate = prefs[Keys.TTS_SPEECH_RATE] ?: defaults.ttsSpeechRate,
                 ttsPitch = prefs[Keys.TTS_PITCH] ?: defaults.ttsPitch,
+                recordedVoiceSpeed = prefs[Keys.RECORDED_VOICE_SPEED] ?: defaults.recordedVoiceSpeed,
                 repeatCount = prefs[Keys.REPEAT_COUNT] ?: defaults.repeatCount,
                 repeatIntervalMs = prefs[Keys.REPEAT_INTERVAL_MS] ?: defaults.repeatIntervalMs,
                 splicePaddingMs = prefs[Keys.SPLICE_PADDING_MS] ?: defaults.splicePaddingMs,
                 leadInSilenceMs = prefs[Keys.LEAD_IN_SILENCE_MS] ?: defaults.leadInSilenceMs,
+                tailCaptureMs = prefs[Keys.TAIL_CAPTURE_MS] ?: defaults.tailCaptureMs,
 
                 preferredBluetoothAddress = prefs[Keys.PREFERRED_BT_ADDRESS] ?: defaults.preferredBluetoothAddress,
                 enableHardwareNoiseSuppressor = prefs[Keys.ENABLE_HW_NS] ?: defaults.enableHardwareNoiseSuppressor,
                 enableEchoCanceler = prefs[Keys.ENABLE_AEC] ?: defaults.enableEchoCanceler,
+                enableSpeechToText = prefs[Keys.ENABLE_STT] ?: defaults.enableSpeechToText,
+                enableAiFullRead = prefs[Keys.ENABLE_AI_FULL_READ] ?: defaults.enableAiFullRead,
+                sttAutoApproveSeconds = prefs[Keys.STT_AUTO_APPROVE_SECONDS] ?: defaults.sttAutoApproveSeconds,
                 noiseReductionLevel = prefs[Keys.NOISE_REDUCTION_LEVEL]
                     ?.let { runCatching { NoiseReductionLevel.valueOf(it) }.getOrNull() }
                     ?: defaults.noiseReductionLevel,
@@ -123,14 +133,19 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.SUFFIX_TEXT] = settings.suffixText
             prefs[Keys.TTS_SPEECH_RATE] = settings.ttsSpeechRate.coerceIn(0.5f, 2.0f)
             prefs[Keys.TTS_PITCH] = settings.ttsPitch.coerceIn(0.5f, 1.5f)
+            prefs[Keys.RECORDED_VOICE_SPEED] = settings.recordedVoiceSpeed.coerceIn(0.75f, 1.5f)
             prefs[Keys.REPEAT_COUNT] = settings.repeatCount.coerceIn(1, 5)
             prefs[Keys.REPEAT_INTERVAL_MS] = settings.repeatIntervalMs.coerceIn(500L, 5000L)
             prefs[Keys.SPLICE_PADDING_MS] = settings.splicePaddingMs.coerceIn(0L, 500L)
             prefs[Keys.LEAD_IN_SILENCE_MS] = settings.leadInSilenceMs.coerceIn(0L, 1000L)
+            prefs[Keys.TAIL_CAPTURE_MS] = settings.tailCaptureMs.coerceIn(0L, 800L)
 
             prefs[Keys.PREFERRED_BT_ADDRESS] = settings.preferredBluetoothAddress
             prefs[Keys.ENABLE_HW_NS] = settings.enableHardwareNoiseSuppressor
             prefs[Keys.ENABLE_AEC] = settings.enableEchoCanceler
+            prefs[Keys.ENABLE_STT] = settings.enableSpeechToText
+            prefs[Keys.ENABLE_AI_FULL_READ] = settings.enableAiFullRead
+            prefs[Keys.STT_AUTO_APPROVE_SECONDS] = settings.sttAutoApproveSeconds.coerceIn(0, 10)
             prefs[Keys.NOISE_REDUCTION_LEVEL] = settings.noiseReductionLevel.name
             prefs[Keys.MIC_GAIN_FACTOR] = settings.micGainFactor.coerceIn(1.0f, 6.0f)
             prefs[Keys.TARGET_RMS_DB] = settings.targetRmsDb.coerceIn(-25f, -6f)

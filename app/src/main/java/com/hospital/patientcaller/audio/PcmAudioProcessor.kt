@@ -86,7 +86,8 @@ object PcmAudioProcessor {
             return
         }
         val windowSize = max(1, sampleRate / 100) // 10ms
-        val paddingSamples = windowSize * 3       // giữ lại 30ms đệm tự nhiên
+        val leadPaddingSamples = windowSize * 5   // giữ lại 50ms đệm đầu
+        val tailPaddingSamples = windowSize * 15  // giữ lại 150ms đệm đuôi để âm cuối tròn tiếng
 
         var startSample = 0
         var foundStart = false
@@ -94,7 +95,7 @@ object PcmAudioProcessor {
         while (pos < length) {
             val winLen = min(windowSize, length - pos)
             if (computeRmsDb(buffer, pos, winLen) >= thresholdDb) {
-                startSample = max(0, pos - paddingSamples)
+                startSample = max(0, pos - leadPaddingSamples)
                 foundStart = true
                 break
             }
@@ -113,7 +114,7 @@ object PcmAudioProcessor {
             val safePos = max(0, pos)
             val winLen = min(windowSize, length - safePos)
             if (computeRmsDb(buffer, safePos, winLen) >= thresholdDb) {
-                endSample = min(length, safePos + winLen + paddingSamples)
+                endSample = min(length, safePos + winLen + tailPaddingSamples)
                 break
             }
             pos -= windowSize
@@ -137,6 +138,85 @@ object PcmAudioProcessor {
         val maxSafeGain = PEAK_HEADROOM / peak
         val finalGain = min(desiredGain, maxSafeGain)
         applyGainInPlace(buffer, offset, length, finalGain)
+    }
+
+    /**
+     * Tạo fade-in/fade-out mượt ở 2 đầu đoạn thu để nối câu tự nhiên, không bị khựng/pop.
+     */
+    fun applyEdgeFadeInPlace(
+        buffer: ShortArray,
+        offset: Int,
+        length: Int,
+        sampleRate: Int,
+        fadeInMs: Int = 15,
+        fadeOutMs: Int = 35
+    ) {
+        if (length <= 0) return
+        val fadeInSamples = min((sampleRate * fadeInMs) / 1000, length / 3)
+        val fadeOutSamples = min((sampleRate * fadeOutMs) / 1000, length / 2)
+
+        for (i in 0 until fadeInSamples) {
+            val factor = i.toFloat() / fadeInSamples.toFloat()
+            buffer[offset + i] = (buffer[offset + i] * factor).toInt().toShort()
+        }
+        for (i in 0 until fadeOutSamples) {
+            val factor = (fadeOutSamples - i).toFloat() / fadeOutSamples.toFloat()
+            val idx = offset + length - fadeOutSamples + i
+            buffer[idx] = (buffer[idx] * factor).toInt().toShort()
+        }
+    }
+
+    /**
+     * Đổi tốc độ đọc (Time-Stretch) giữ nguyên cao độ giọng nói bằng Overlap-Add (OLA)
+     * với cửa sổ Hann 30ms (50% overlap). Zero-Allocation khi dùng chung dstBuffer cấp phát sẵn.
+     * Trả về số lượng sample mới trong dstBuffer.
+     */
+    fun timeStretchOla(
+        src: ShortArray,
+        srcOffset: Int,
+        srcLength: Int,
+        speed: Float,
+        sampleRate: Int,
+        dst: ShortArray
+    ): Int {
+        if (srcLength <= 0) return 0
+        val clampedSpeed = speed.coerceIn(0.75f, 1.5f)
+        if (abs(clampedSpeed - 1.0f) < 0.02f) {
+            val count = min(srcLength, dst.size)
+            System.arraycopy(src, srcOffset, dst, 0, count)
+            return count
+        }
+
+        val winSize = ((sampleRate * 30) / 1000).coerceAtLeast(120) // 30ms = 720 samples @ 24kHz
+        val synthesisHop = winSize / 2                               // 50% overlap
+        val analysisHop = max(1, (synthesisHop * clampedSpeed).toInt())
+
+        val outLen = min((srcLength / clampedSpeed).toInt() + winSize, dst.size)
+        // Xóa sạch vùng nhớ đích trước khi cộng chồng (zero allocation)
+        for (i in 0 until outLen) {
+            dst[i] = 0
+        }
+
+        var inPos = 0
+        var outPos = 0
+        while (inPos + winSize <= srcLength && outPos + winSize <= outLen) {
+            for (i in 0 until winSize) {
+                // Cửa sổ tam giác (Bartlett) 50% overlap có tổng trọng số luôn = 1.0 (COLAs)
+                val half = winSize / 2f
+                val w = if (i < half) i / half else (winSize - i) / half
+                val sample = src[srcOffset + inPos + i].toFloat() * w
+                val sum = dst[outPos + i].toFloat() + sample
+                dst[outPos + i] = when {
+                    sum > 32767f -> 32767
+                    sum < -32768f -> -32768
+                    else -> sum.toInt().toShort()
+                }
+            }
+            inPos += analysisHop
+            outPos += synthesisHop
+        }
+
+        return min(outPos + synthesisHop, outLen)
     }
 
     /**

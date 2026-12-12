@@ -85,11 +85,7 @@ class BluetoothRouter(context: Context) {
 
     fun applyPreferredDevice(audioTrack: AudioTrack, preferredAddress: String): BluetoothAudioDevice? {
         val devices = _availableDevices.value
-        val target = resolvePreferredDevice(preferredAddress)
-        if (target == null) {
-            AppLogger.warn("BluetoothRouter", "Không có loa Bluetooth kết nối — phát qua loa mặc định của máy")
-            return null
-        }
+        val target = resolvePreferredDevice(preferredAddress) ?: return null
         if (preferredAddress.isNotBlank() && devices.none { it.address == preferredAddress }) {
             AppLogger.warn(
                 "BluetoothRouter",
