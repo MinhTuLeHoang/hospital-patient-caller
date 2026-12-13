@@ -1,6 +1,7 @@
 package com.hospital.patientcaller.audio
 
 import android.annotation.SuppressLint
+import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioRecord
@@ -10,6 +11,19 @@ import android.media.audiofx.DynamicsProcessing
 import com.hospital.patientcaller.data.AppLogger
 import com.hospital.patientcaller.data.AppSettings
 import com.hospital.patientcaller.data.NoiseReductionLevel
+import com.hospital.patientcaller.data.SettingsJsonSerializer
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.BufferedInputStream
+import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.zip.ZipEntry
+import java.util.zip.ZipOutputStream
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -775,6 +789,100 @@ class AudioTestEngine(
         liveJob?.cancel()
         sttJob?.cancel()
         reprocessJob?.cancel()
+    }
+
+    /**
+     * Đóng gói toàn bộ các tầng âm thanh đã xử lý (.wav) + thông số phân tích + STT + AppSettings
+     * thành 1 file `.zip` trong `cacheDir/debug_exports/` để chia sẻ nhanh qua Share Sheet.
+     */
+    suspend fun exportTestZip(
+        context: Context,
+        settings: AppSettings,
+        appVersionName: String
+    ): File = withContext(Dispatchers.IO) {
+        val currentStages = _stages.value
+        require(currentStages.isNotEmpty()) { "Chưa có dữ liệu thu thử để export." }
+
+        val exportDir = File(context.cacheDir, "debug_exports").apply {
+            if (!exists()) mkdirs()
+            val cutoff = System.currentTimeMillis() - 3600_000L
+            listFiles()?.forEach { f ->
+                if (f.lastModified() < cutoff) runCatching { f.delete() }
+            }
+        }
+
+        val timeTag = SimpleDateFormat("HHmmss", Locale.US).format(Date())
+        val zipFile = File(exportDir, "audio_lab_$timeTag.zip")
+        val tempWav = File(exportDir, "tmp_stage.wav")
+
+        val infoJson = JSONObject().apply {
+            put("appVersion", appVersionName)
+            put("exportedAt", SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date()))
+            put("sourceMode", lastSourceMode.name)
+            _sttResult.value?.let { stt ->
+                put("sttResult", JSONObject().apply {
+                    put("supported", stt.supported)
+                    put("text", stt.text ?: JSONObject.NULL)
+                    put("elapsedMs", stt.elapsedMs)
+                    put("errorCode", stt.errorCode ?: JSONObject.NULL)
+                    put("errorMessage", stt.errorMessage ?: JSONObject.NULL)
+                })
+            }
+            put("stages", JSONArray().apply {
+                currentStages.forEach { st ->
+                    val m = st.metrics
+                    put(JSONObject().apply {
+                        put("id", st.id)
+                        put("title", st.title)
+                        put("configTag", st.configTag)
+                        put("durationMs", m.durationMs)
+                        put("noiseFloorDb", m.noiseFloorDb.toDouble())
+                        put("rmsDb", m.rmsDb.toDouble())
+                        put("peakDb", m.peakDb.toDouble())
+                        put("estimatedSnrDb", m.estimatedSnrDb.toDouble())
+                        put("clippingPercent", m.clippingPercent.toDouble())
+                    })
+                }
+            })
+            put("settings", JSONObject(SettingsJsonSerializer.toJson(settings, appVersionName)).optJSONObject("settings"))
+            put("recentLogs", JSONArray().apply {
+                AppLogger.logs.value.takeLast(80).forEach { entry ->
+                    put("[${entry.level.name}] ${entry.tag}: ${entry.message}")
+                }
+            })
+        }.toString(2)
+
+        try {
+            ZipOutputStream(FileOutputStream(zipFile)).use { zos ->
+                currentStages.forEachIndexed { idx, st ->
+                    if (st.length > 0) {
+                        PcmAudioProcessor.writeWavFile(
+                            file = tempWav,
+                            pcm = st.pcm,
+                            offset = 0,
+                            length = st.length,
+                            sampleRate = PcmAudioProcessor.SAMPLE_RATE
+                        )
+                        zos.putNextEntry(ZipEntry("${idx + 1}_${st.id}.wav"))
+                        BufferedInputStream(FileInputStream(tempWav)).use { bis ->
+                            val buf = ByteArray(8192)
+                            var n: Int
+                            while (bis.read(buf).also { n = it } > 0) {
+                                zos.write(buf, 0, n)
+                            }
+                        }
+                        zos.closeEntry()
+                    }
+                }
+                zos.putNextEntry(ZipEntry("test_debug_info.json"))
+                zos.write(infoJson.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+            }
+        } finally {
+            runCatching { tempWav.delete() }
+        }
+
+        zipFile
     }
 
     @SuppressLint("MissingPermission")

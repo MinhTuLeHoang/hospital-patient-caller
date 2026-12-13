@@ -168,6 +168,7 @@ class MainActivity : ComponentActivity() {
                     AppScreen.AUDIO_TEST -> {
                         AudioTestScreen(
                             initialSettings = settings,
+                            appVersionName = appVersionName,
                             audioTestEngine = app.audioTestEngine,
                             onApplySettings = { updated ->
                                 scope.launch {
