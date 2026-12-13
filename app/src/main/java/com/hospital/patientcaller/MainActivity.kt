@@ -19,9 +19,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.hospital.patientcaller.audio.AudioShiftService
 import com.hospital.patientcaller.data.AppLogger
 import com.hospital.patientcaller.data.CallStatus
+import com.hospital.patientcaller.data.PatientDebugExporter
 import com.hospital.patientcaller.ui.AudioTestScreen
 import com.hospital.patientcaller.ui.HospitalCallerTheme
 import com.hospital.patientcaller.ui.KeepScreenOnContainer
@@ -275,6 +277,9 @@ class MainActivity : ComponentActivity() {
                                 onStopRecordName = {
                                     app.hybridAnnouncerEngine.stopRecordingAndAnnounce()
                                 },
+                                onCancelRecordName = {
+                                    app.hybridAnnouncerEngine.cancelRecording()
+                                },
                                 onStartLiveIntercom = {
                                     if (hasAudioPermission()) {
                                         localHintMessage = null
@@ -311,6 +316,35 @@ class MainActivity : ComponentActivity() {
                                     app.hybridAnnouncerEngine.stopPlayback()
                                     scope.launch {
                                         app.historyRepository.clearAll()
+                                    }
+                                },
+                                onExportDebug = { record ->
+                                    scope.launch {
+                                        runCatching {
+                                            localHintMessage = "Đang đóng gói dữ liệu debug..."
+                                            val zipFile = PatientDebugExporter.exportZip(
+                                                context = this@MainActivity,
+                                                record = record,
+                                                historyRepository = app.historyRepository,
+                                                settings = settings,
+                                                appVersionName = appVersionName
+                                            )
+                                            localHintMessage = null
+                                            val uri = FileProvider.getUriForFile(
+                                                this@MainActivity,
+                                                "${packageName}.fileprovider",
+                                                zipFile
+                                            )
+                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "application/zip"
+                                                putExtra(Intent.EXTRA_STREAM, uri)
+                                                putExtra(Intent.EXTRA_SUBJECT, "Debug audio: ${record.label}")
+                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                            }
+                                            startActivity(Intent.createChooser(shareIntent, "Gửi gói debug âm thanh"))
+                                        }.onFailure { err ->
+                                            localHintMessage = "Không thể xuất gói debug: ${err.message}"
+                                        }
                                     }
                                 }
                             )
