@@ -9,15 +9,30 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.scale
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import com.hospital.patientcaller.data.AppThemeId
 
 data class AppThemePalette(
@@ -166,8 +181,8 @@ fun HospitalCallerTheme(
 }
 
 /**
- * Nền màu pastel kèm họa tiết vector tinh tế giống money-management-web,
- * vẽ trực tiếp bằng Compose Canvas (0 KB asset).
+ * Nền màu pastel kèm họa tiết vector port 1-1 từ money-management-web (0 KB asset).
+ * Tile 140dp được render sẵn 1 lần vào ImageBitmap và lặp lại bằng ImageShader.
  */
 @Composable
 fun ThemedPatternBackground(
@@ -175,115 +190,243 @@ fun ThemedPatternBackground(
     content: @Composable BoxScope.() -> Unit
 ) {
     val palette = LocalAppPalette.current
+    val density = LocalDensity.current
+    val tileSizePx = with(density) { 140.dp.toPx().roundToInt().coerceAtLeast(1) }
+
+    val patternBrush = remember(palette.id, tileSizePx) {
+        if (palette.id == AppThemeId.EDITORIAL_SLATE) {
+            null
+        } else {
+            val tileBitmap = createPatternTileBitmap(
+                themeId = palette.id,
+                tint = palette.patternColor,
+                tileSizePx = tileSizePx,
+                density = density
+            )
+            ShaderBrush(ImageShader(tileBitmap, TileMode.Repeated, TileMode.Repeated))
+        }
+    }
+
+    val groupAlpha = when (palette.id) {
+        AppThemeId.LAVENDER_MIST -> 0.14f
+        AppThemeId.BLUSH_PETAL -> 0.13f
+        AppThemeId.WARM_MOCHA -> 0.14f
+        AppThemeId.EDITORIAL_SLATE -> 0f
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(palette.canvas)
     ) {
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val tilePx = 140.dp.toPx()
-            val cols = (size.width / tilePx).toInt() + 1
-            val rows = (size.height / tilePx).toInt() + 1
-            val tint = palette.patternColor
-
-            for (r in 0..rows) {
-                for (c in 0..cols) {
-                    val ox = c * tilePx
-                    val oy = r * tilePx
-                    when (palette.id) {
-                        AppThemeId.LAVENDER_MIST -> drawLavenderTile(ox, oy, tilePx, tint)
-                        AppThemeId.BLUSH_PETAL -> drawBlushTile(ox, oy, tilePx, tint)
-                        AppThemeId.WARM_MOCHA -> drawMochaTile(ox, oy, tilePx, tint)
-                        AppThemeId.EDITORIAL_SLATE -> drawSlateTile(ox, oy, tilePx, tint)
-                    }
-                }
+        if (patternBrush != null) {
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawRect(brush = patternBrush, alpha = groupAlpha)
             }
         }
         content()
     }
 }
 
-private fun DrawScope.drawLavenderTile(ox: Float, oy: Float, tile: Float, tint: Color) {
-    val s = tile / 140f
-    // Sparkles & dots
-    drawSparkle(ox + 98f * s, oy + 34f * s, 8f * s, tint.copy(alpha = 0.14f))
-    drawSparkle(ox + 32f * s, oy + 110f * s, 6f * s, tint.copy(alpha = 0.12f))
-    drawCircle(tint.copy(alpha = 0.13f), radius = 2.6f * s, center = Offset(ox + 56f * s, oy + 68f * s))
-    drawCircle(tint.copy(alpha = 0.12f), radius = 2.4f * s, center = Offset(ox + 78f * s, oy + 116f * s))
-    // Crescent moon
-    drawCircle(
-        color = tint.copy(alpha = 0.12f),
-        radius = 8.5f * s,
-        center = Offset(ox + 28f * s, oy + 28f * s),
-        style = Stroke(width = 1.6f * s)
-    )
-    drawCircle(
-        color = tint.copy(alpha = 0.08f),
-        radius = 6f * s,
-        center = Offset(ox + 112f * s, oy + 96f * s)
-    )
+private object PatternPaths {
+    private fun parse(pathData: String): Path = PathParser().parsePathString(pathData).toPath()
+
+    // Lavender Mist
+    val crescentMoon by lazy { parse("M26 22a9 9 0 1 0 10 10 7 7 0 0 1-10-10z") }
+    val sparkleLarge by lazy { parse("M98 26l2.5 5.5 5.5 2.5-5.5 2.5L98 42l-2.5-5.5L90 34l5.5-2.5z") }
+    val fivePointStar by lazy { parse("M110 92l1.8 3.7 4 .6-2.9 2.8.7 4-3.6-1.9-3.6 1.9.7-4-2.9-2.8 4-.6z") }
+    val sparkleSmall by lazy { parse("M32 104l2 4 4 2-4 2-2 4-2-4-4-2 4-2z") }
+
+    // Blush Petal
+    val heartLarge by lazy { parse("M30 28c0-4 3.5-7 7.5-7 2 0 3.7 1 4.5 2.4C42.8 22 44.5 21 46.5 21c4 0 7.5 3 7.5 7 0 6.5-12 13-12 13S30 34.5 30 28z") }
+    val heartSmall by lazy { parse("M92 98c0-3 2.6-5.2 5.6-5.2 1.5 0 2.8.8 3.4 1.8.6-1 1.9-1.8 3.4-1.8 3 0 5.6 2.2 5.6 5.2 0 4.8-9 9.6-9 9.6s-9-4.8-9-9.6z") }
 }
 
-private fun DrawScope.drawBlushTile(ox: Float, oy: Float, tile: Float, tint: Color) {
-    val s = tile / 140f
-    // Petals & soft dots
-    drawOval(
-        color = tint.copy(alpha = 0.11f),
-        topLeft = Offset(ox + 96f * s, oy + 30f * s),
-        size = Size(13f * s, 7f * s)
-    )
-    drawOval(
-        color = tint.copy(alpha = 0.11f),
-        topLeft = Offset(ox + 28f * s, oy + 98f * s),
-        size = Size(12f * s, 7f * s)
-    )
-    drawCircle(tint.copy(alpha = 0.13f), radius = 3f * s, center = Offset(ox + 66f * s, oy + 68f * s))
-    drawCircle(tint.copy(alpha = 0.10f), radius = 5.5f * s, center = Offset(ox + 38f * s, oy + 28f * s))
-    drawCircle(tint.copy(alpha = 0.10f), radius = 5f * s, center = Offset(ox + 100f * s, oy + 102f * s))
-}
+private fun createPatternTileBitmap(
+    themeId: AppThemeId,
+    tint: Color,
+    tileSizePx: Int,
+    density: Density
+): ImageBitmap {
+    val bitmap = ImageBitmap(tileSizePx, tileSizePx)
+    val canvas = androidx.compose.ui.graphics.Canvas(bitmap)
+    val drawScope = CanvasDrawScope()
+    val size = Size(tileSizePx.toFloat(), tileSizePx.toFloat())
+    val s = tileSizePx / 140f
 
-private fun DrawScope.drawMochaTile(ox: Float, oy: Float, tile: Float, tint: Color) {
-    val s = tile / 140f
-    // Minimalist bear-ear motif & coffee dots
-    drawBearBadge(ox + 32f * s, oy + 34f * s, 9f * s, tint.copy(alpha = 0.11f))
-    drawBearBadge(ox + 100f * s, oy + 96f * s, 8f * s, tint.copy(alpha = 0.11f))
-    drawCircle(tint.copy(alpha = 0.13f), radius = 2.4f * s, center = Offset(ox + 106f * s, oy + 32f * s))
-    drawCircle(tint.copy(alpha = 0.13f), radius = 2.4f * s, center = Offset(ox + 34f * s, oy + 106f * s))
-    drawCircle(tint.copy(alpha = 0.10f), radius = 2f * s, center = Offset(ox + 66f * s, oy + 68f * s))
-}
-
-private fun DrawScope.drawSlateTile(ox: Float, oy: Float, tile: Float, tint: Color) {
-    val s = tile / 140f
-    val stroke = Stroke(width = 1.4f * s)
-    drawCircle(tint.copy(alpha = 0.10f), radius = 7f * s, center = Offset(ox + 34f * s, oy + 34f * s), style = stroke)
-    drawRect(
-        color = tint.copy(alpha = 0.09f),
-        topLeft = Offset(ox + 96f * s, oy + 92f * s),
-        size = Size(12f * s, 12f * s),
-        style = stroke
-    )
-    drawCircle(tint.copy(alpha = 0.13f), radius = 2.2f * s, center = Offset(ox + 70f * s, oy + 68f * s))
-    drawCircle(tint.copy(alpha = 0.11f), radius = 2f * s, center = Offset(ox + 106f * s, oy + 32f * s))
-    drawCircle(tint.copy(alpha = 0.11f), radius = 2f * s, center = Offset(ox + 34f * s, oy + 108f * s))
-}
-
-private fun DrawScope.drawSparkle(cx: Float, cy: Float, r: Float, color: Color) {
-    val path = Path().apply {
-        moveTo(cx, cy - r)
-        lineTo(cx + r * 0.28f, cy - r * 0.28f)
-        lineTo(cx + r, cy)
-        lineTo(cx + r * 0.28f, cy + r * 0.28f)
-        lineTo(cx, cy + r)
-        lineTo(cx - r * 0.28f, cy + r * 0.28f)
-        lineTo(cx - r, cy)
-        lineTo(cx - r * 0.28f, cy - r * 0.28f)
-        close()
+    drawScope.draw(density, LayoutDirection.Ltr, canvas, size) {
+        scale(scaleX = s, scaleY = s, pivot = Offset.Zero) {
+            when (themeId) {
+                AppThemeId.LAVENDER_MIST -> drawLavenderTileContent(tint)
+                AppThemeId.BLUSH_PETAL -> drawBlushTileContent(tint)
+                AppThemeId.WARM_MOCHA -> drawMochaTileContent(tint)
+                AppThemeId.EDITORIAL_SLATE -> Unit
+            }
+        }
     }
-    drawPath(path, color = color)
+    return bitmap
 }
 
-private fun DrawScope.drawBearBadge(cx: Float, cy: Float, r: Float, color: Color) {
-    drawCircle(color = color, radius = r, center = Offset(cx, cy), style = Stroke(width = r * 0.18f))
-    drawCircle(color = color, radius = r * 0.42f, center = Offset(cx - r * 0.72f, cy - r * 0.72f))
-    drawCircle(color = color, radius = r * 0.42f, center = Offset(cx + r * 0.72f, cy - r * 0.72f))
+private fun DrawScope.drawLavenderTileContent(tint: Color) {
+    val stroke = Stroke(width = 1.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+    drawPath(PatternPaths.crescentMoon, color = tint.copy(alpha = 0.18f))
+    drawPath(PatternPaths.crescentMoon, color = tint, style = stroke)
+
+    drawPath(PatternPaths.sparkleLarge, color = tint.copy(alpha = 0.22f))
+    drawPath(PatternPaths.sparkleLarge, color = tint, style = stroke)
+
+    drawCircle(color = tint, radius = 2f, center = Offset(56f, 68f))
+    drawCircle(color = tint, radius = 2f, center = Offset(56f, 68f), style = stroke)
+
+    drawPath(PatternPaths.fivePointStar, color = tint.copy(alpha = 0.18f))
+    drawPath(PatternPaths.fivePointStar, color = tint, style = stroke)
+
+    drawPath(PatternPaths.sparkleSmall, color = tint.copy(alpha = 0.16f))
+    drawPath(PatternPaths.sparkleSmall, color = tint, style = stroke)
+
+    drawCircle(color = tint, radius = 2.2f, center = Offset(78f, 116f))
+    drawCircle(color = tint, radius = 2.2f, center = Offset(78f, 116f), style = stroke)
+}
+
+private fun DrawScope.drawBlushTileContent(tint: Color) {
+    drawPath(PatternPaths.heartLarge, color = tint)
+
+    withTransform({ rotate(degrees = -28f, pivot = Offset(104f, 34f)) }) {
+        drawOval(
+            color = tint,
+            topLeft = Offset(104f - 6f, 34f - 3.5f),
+            size = Size(12f, 7f)
+        )
+    }
+    withTransform({ rotate(degrees = 24f, pivot = Offset(112f, 40f)) }) {
+        drawOval(
+            color = tint,
+            topLeft = Offset(112f - 5.5f, 40f - 3.2f),
+            size = Size(11f, 6.4f)
+        )
+    }
+
+    drawCircle(color = tint, radius = 2.3f, center = Offset(66f, 68f))
+    drawPath(PatternPaths.heartSmall, color = tint)
+
+    withTransform({ rotate(degrees = 18f, pivot = Offset(34f, 102f)) }) {
+        drawOval(
+            color = tint,
+            topLeft = Offset(34f - 6.2f, 102f - 3.5f),
+            size = Size(12.4f, 7f)
+        )
+    }
+    drawCircle(color = tint, radius = 2f, center = Offset(43f, 112f))
+}
+
+private fun DrawScope.drawMochaTileContent(tint: Color) {
+    val stroke = Stroke(width = 1.5f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+
+    // Bear 1: translate(20, 18) rotate(-10, 18, 18)
+    withTransform({
+        translate(left = 20f, top = 18f)
+        rotate(degrees = -10f, pivot = Offset(18f, 18f))
+    }) {
+        drawBearFace(
+            tint = tint,
+            stroke = stroke,
+            leftEar = Offset(8f, 9f),
+            rightEar = Offset(28f, 9f),
+            earRadius = 4.5f,
+            headCenter = Offset(18f, 20f),
+            headRx = 11.5f,
+            headRy = 10f,
+            leftEye = Offset(14f, 18f),
+            rightEye = Offset(22f, 18f),
+            eyeRadius = 1f,
+            snoutCenter = Offset(18f, 22f),
+            snoutRx = 3.2f,
+            snoutRy = 2.3f,
+            noseCenter = Offset(18f, 21.2f),
+            noseRadius = 1f
+        )
+    }
+
+    // Bear 2: translate(86, 80) rotate(12, 16, 16)
+    withTransform({
+        translate(left = 86f, top = 80f)
+        rotate(degrees = 12f, pivot = Offset(16f, 16f))
+    }) {
+        drawBearFace(
+            tint = tint,
+            stroke = stroke,
+            leftEar = Offset(7f, 8f),
+            rightEar = Offset(25f, 8f),
+            earRadius = 4f,
+            headCenter = Offset(16f, 18f),
+            headRx = 10.5f,
+            headRy = 9f,
+            leftEye = Offset(12.5f, 16.5f),
+            rightEye = Offset(19.5f, 16.5f),
+            eyeRadius = 0.9f,
+            snoutCenter = Offset(16f, 20f),
+            snoutRx = 2.8f,
+            snoutRy = 2f,
+            noseCenter = Offset(16f, 19.3f),
+            noseRadius = 0.9f
+        )
+    }
+
+    // Accent dots
+    listOf(
+        Offset(106f, 32f) to 2f,
+        Offset(34f, 106f) to 2f,
+        Offset(66f, 68f) to 1.6f
+    ).forEach { (center, radius) ->
+        drawCircle(color = tint, radius = radius, center = center)
+        drawCircle(color = tint, radius = radius, center = center, style = stroke)
+    }
+}
+
+private fun DrawScope.drawBearFace(
+    tint: Color,
+    stroke: Stroke,
+    leftEar: Offset,
+    rightEar: Offset,
+    earRadius: Float,
+    headCenter: Offset,
+    headRx: Float,
+    headRy: Float,
+    leftEye: Offset,
+    rightEye: Offset,
+    eyeRadius: Float,
+    snoutCenter: Offset,
+    snoutRx: Float,
+    snoutRy: Float,
+    noseCenter: Offset,
+    noseRadius: Float
+) {
+    // Ears
+    drawCircle(color = tint.copy(alpha = 0.16f), radius = earRadius, center = leftEar)
+    drawCircle(color = tint, radius = earRadius, center = leftEar, style = stroke)
+    drawCircle(color = tint.copy(alpha = 0.16f), radius = earRadius, center = rightEar)
+    drawCircle(color = tint, radius = earRadius, center = rightEar, style = stroke)
+
+    // Head
+    val headTopLeft = Offset(headCenter.x - headRx, headCenter.y - headRy)
+    val headSize = Size(headRx * 2f, headRy * 2f)
+    drawOval(color = tint.copy(alpha = 0.12f), topLeft = headTopLeft, size = headSize)
+    drawOval(color = tint, topLeft = headTopLeft, size = headSize, style = stroke)
+
+    // Eyes
+    drawCircle(color = tint, radius = eyeRadius, center = leftEye)
+    drawCircle(color = tint, radius = eyeRadius, center = leftEye, style = stroke)
+    drawCircle(color = tint, radius = eyeRadius, center = rightEye)
+    drawCircle(color = tint, radius = eyeRadius, center = rightEye, style = stroke)
+
+    // Snout
+    val snoutTopLeft = Offset(snoutCenter.x - snoutRx, snoutCenter.y - snoutRy)
+    val snoutSize = Size(snoutRx * 2f, snoutRy * 2f)
+    drawOval(color = tint.copy(alpha = 0.18f), topLeft = snoutTopLeft, size = snoutSize)
+    drawOval(color = tint, topLeft = snoutTopLeft, size = snoutSize, style = stroke)
+
+    // Nose
+    drawCircle(color = tint, radius = noseRadius, center = noseCenter)
+    drawCircle(color = tint, radius = noseRadius, center = noseCenter, style = stroke)
 }
