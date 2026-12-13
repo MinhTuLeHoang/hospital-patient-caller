@@ -42,7 +42,7 @@ data class AppSettings(
     val enableEchoCanceler: Boolean = true,
     val enableSpeechToText: Boolean = true,
     val enableAiFullRead: Boolean = true,
-    val sttAutoApproveSeconds: Int = 3,
+    val sttAutoApproveSeconds: Int = 5,
     val noiseReductionLevel: NoiseReductionLevel = NoiseReductionLevel.MEDIUM,
     val micGainFactor: Float = 2.0f,
     val enableVoiceNormalization: Boolean = true,

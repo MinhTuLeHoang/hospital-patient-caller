@@ -505,13 +505,12 @@ class HybridAnnouncerEngine(
                 if (!recognized.isNullOrBlank()) {
                     historyRepository.updateLabel(callId, recognized)
                     if (settings.sttAutoApproveSeconds <= 0) {
-                        val fullSentence = buildFullSentence(settings, recognized)
                         enqueueAnnouncement(
                             QueuedAnnouncement(
                                 recordId = callId,
                                 wavFilePath = wavFile.absolutePath,
                                 isReplay = false,
-                                ttsFullText = fullSentence
+                                ttsFullText = recognized.trim()
                             )
                         )
                     } else {
@@ -589,14 +588,13 @@ class HybridAnnouncerEngine(
 
         val cleanName = editedName.trim().ifEmpty { preview.recognizedName }
         scope.launch {
-            val settings = settingsRepository.awaitLoaded()
             historyRepository.updateLabel(preview.callId, cleanName)
             enqueueAnnouncement(
                 QueuedAnnouncement(
                     recordId = preview.callId,
                     wavFilePath = preview.wavFilePath,
                     isReplay = false,
-                    ttsFullText = buildFullSentence(settings, cleanName)
+                    ttsFullText = cleanName
                 )
             )
         }
@@ -624,13 +622,13 @@ class HybridAnnouncerEngine(
             val canUseFullAi = settings.enableAiFullRead &&
                 !record.label.startsWith("Bệnh nhân #") &&
                 record.label.isNotBlank()
-            val ttsText = if (canUseFullAi) buildFullSentence(settings, record.label) else null
+            val aiPatientName = if (canUseFullAi) record.label.trim() else null
             enqueueAnnouncement(
                 QueuedAnnouncement(
                     recordId = record.id,
                     wavFilePath = record.wavFilePath,
                     isReplay = true,
-                    ttsFullText = ttsText
+                    ttsFullText = aiPatientName
                 )
             )
         }
@@ -638,6 +636,11 @@ class HybridAnnouncerEngine(
 
     private fun enqueueAnnouncement(item: QueuedAnnouncement) {
         synchronized(queueLock) {
+            if (item.isReplay &&
+                (_activePlayingId.value == item.recordId || pendingQueue.any { it.recordId == item.recordId })
+            ) {
+                return
+            }
             pendingQueue.addLast(item)
             _queuedIds.value = pendingQueue.map { it.recordId }.toSet()
             if (playbackJob?.isActive != true) {
@@ -658,18 +661,20 @@ class HybridAnnouncerEngine(
             } ?: break
 
             val settings = settingsRepository.awaitLoaded()
-            if (next.isReplay) {
-                historyRepository.incrementCallCount(next.recordId)
-            }
+            val repeatCount = if (next.isReplay) 1 else settings.repeatCount.coerceIn(1, 5)
             val itemJob = synchronized(queueLock) {
                 _activePlayingId.value = next.recordId
                 scope.launch(start = CoroutineStart.LAZY) {
                     try {
+                        if (next.isReplay) {
+                            historyRepository.incrementCallCount(next.recordId)
+                        }
                         if (!next.ttsFullText.isNullOrBlank()) {
                             playFullAiInternal(
                                 callId = next.recordId,
                                 fullText = next.ttsFullText,
-                                settings = settings
+                                settings = settings,
+                                repeatCount = repeatCount
                             )
                         } else {
                             val file = File(next.wavFilePath)
@@ -692,7 +697,8 @@ class HybridAnnouncerEngine(
                                 nameBuffer = replayBuffer,
                                 nameOffset = 0,
                                 nameLength = loadedSamples,
-                                settings = settings
+                                settings = settings,
+                                repeatCount = repeatCount
                             )
                         }
                     } finally {
@@ -720,18 +726,24 @@ class HybridAnnouncerEngine(
     private suspend fun playFullAiInternal(
         callId: String,
         fullText: String,
-        settings: AppSettings
+        settings: AppSettings,
+        repeatCount: Int
     ) {
         if (!ensureTtsReady()) {
             emitStatus("TTS chưa sẵn sàng.")
             return
         }
         val engine = tts ?: return
-        engine.setSpeechRate(settings.ttsSpeechRate)
+        val nameSpeechRate = (settings.ttsSpeechRate * 0.85f).coerceIn(0.5f, 2.0f)
+        engine.setSpeechRate(nameSpeechRate)
         engine.setPitch(settings.ttsPitch)
 
-        val tempFile = File(context.cacheDir, "tts_full_$callId.wav")
-        val ok = synthesizeBlocking(engine, fullText, tempFile, "utt_full_$callId")
+        val tempFile = File(context.cacheDir, "tts_name_$callId.wav")
+        val ok = try {
+            synthesizeBlocking(engine, fullText, tempFile, "utt_name_$callId")
+        } finally {
+            engine.setSpeechRate(settings.ttsSpeechRate)
+        }
         if (!ok || !tempFile.exists()) {
             emitStatus("Không thể tổng hợp giọng AI.")
             runCatching { tempFile.delete() }
@@ -746,109 +758,35 @@ class HybridAnnouncerEngine(
         runCatching { tempFile.delete() }
         if (loadedSamples <= 0) return
 
+        // Nhấn mạnh tên bệnh nhân: tăng +4.5 dB so với câu mở đầu & kết thúc (an toàn peak)
         if (settings.enableVoiceNormalization) {
-            PcmAudioProcessor.normalizeRmsInPlace(replayBuffer, 0, loadedSamples, settings.targetRmsDb)
+            val boostedTargetDb = (settings.targetRmsDb + 4.5f).coerceAtMost(-4f)
+            PcmAudioProcessor.normalizeRmsInPlace(replayBuffer, 0, loadedSamples, boostedTargetDb)
+        } else {
+            PcmAudioProcessor.applyGainInPlace(replayBuffer, 0, loadedSamples, 1.55f)
         }
+        PcmAudioProcessor.applyEdgeFadeInPlace(
+            buffer = replayBuffer,
+            offset = 0,
+            length = loadedSamples,
+            sampleRate = PcmAudioProcessor.SAMPLE_RATE
+        )
 
-        val leadInSamples = ((settings.leadInSilenceMs * PcmAudioProcessor.SAMPLE_RATE) / 1000L)
-            .toInt()
-            .coerceIn(0, silenceBuffer.size)
-
-        val minTrackBytes = AudioTrack.getMinBufferSize(
-            PcmAudioProcessor.SAMPLE_RATE,
-            AudioFormat.CHANNEL_OUT_MONO,
-            AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(4096)
-
-        var audioTrack: AudioTrack? = null
-        var limiter: DynamicsProcessing? = null
-        var totalFramesWritten = 0
-        var cancelledByUser = false
-
-        try {
-            audioTrack = AudioTrack.Builder()
-                .setAudioAttributes(
-                    AudioAttributes.Builder()
-                        .setUsage(AudioAttributes.USAGE_MEDIA)
-                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                        .build()
-                )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setSampleRate(PcmAudioProcessor.SAMPLE_RATE)
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-                )
-                .setBufferSizeInBytes(minTrackBytes * 2)
-                .setTransferMode(AudioTrack.MODE_STREAM)
-                .build()
-
-            if (audioTrack.state != AudioTrack.STATE_INITIALIZED) {
-                emitStatus("Không thể mở loa phát.")
-                AppLogger.error("HybridPlayAI", "AudioTrack STATE_UNINITIALIZED")
-                return
-            }
-
-            bluetoothRouter.applyPreferredDevice(audioTrack, settings.preferredBluetoothAddress)
-            limiter = PcmAudioProcessor.attachLimiter(audioTrack.audioSessionId, settings)
-
-            _isPlayingAnnouncement.value = true
-            audioTrack.play()
-
-            if (leadInSamples > 0) {
-                totalFramesWritten += writeChunked(audioTrack, silenceBuffer, 0, leadInSamples)
-            }
-
-            val repeats = settings.repeatCount.coerceIn(1, 5)
-            for (i in 0 until repeats) {
-                if (!itemPlaybackActive()) {
-                    cancelledByUser = true
-                    break
-                }
-                totalFramesWritten += writeChunked(audioTrack, replayBuffer, 0, loadedSamples)
-                if (i < repeats - 1 && itemPlaybackActive()) {
-                    delay(settings.repeatIntervalMs)
-                }
-            }
-
-            if (!cancelledByUser && itemPlaybackActive()) {
-                PcmAudioProcessor.awaitPlaybackDrained(
-                    track = audioTrack,
-                    totalFramesWritten = totalFramesWritten,
-                    sampleRate = PcmAudioProcessor.SAMPLE_RATE,
-                    isCancelled = { !itemPlaybackActive() }
-                )
-            }
-        } catch (e: Exception) {
-            if (e !is kotlinx.coroutines.CancellationException) {
-                emitStatus(e.message ?: "Lỗi phát giọng AI")
-                AppLogger.error("HybridPlayAI", "Lỗi phát giọng AI", e)
-            } else {
-                cancelledByUser = true
-            }
-        } finally {
-            _isPlayingAnnouncement.value = false
-            runCatching { limiter?.release() }
-            runCatching {
-                audioTrack?.let { track ->
-                    if (cancelledByUser || !itemPlaybackActive()) {
-                        track.pause()
-                        track.flush()
-                    } else {
-                        track.stop()
-                    }
-                    track.release()
-                }
-            }
-        }
+        playSplicedInternal(
+            nameBuffer = replayBuffer,
+            nameOffset = 0,
+            nameLength = loadedSamples,
+            settings = settings,
+            repeatCount = repeatCount
+        )
     }
 
     private suspend fun playSplicedInternal(
         nameBuffer: ShortArray,
         nameOffset: Int,
         nameLength: Int,
-        settings: AppSettings
+        settings: AppSettings,
+        repeatCount: Int
     ) {
         ensureTemplatesRendered(settings)
 
@@ -907,7 +845,7 @@ class HybridAnnouncerEngine(
                 totalFramesWritten += writeChunked(audioTrack, silenceBuffer, 0, leadInSamples)
             }
 
-            val repeats = settings.repeatCount.coerceIn(1, 5)
+            val repeats = repeatCount.coerceIn(1, 5)
             for (i in 0 until repeats) {
                 if (!itemPlaybackActive()) {
                     cancelledByUser = true
@@ -1083,26 +1021,42 @@ class HybridAnnouncerEngine(
     ): Int {
         if (!ensureTtsReady()) return 0
         val engine = tts ?: return 0
-        engine.setSpeechRate(settings.ttsSpeechRate)
+        val nameSpeechRate = (settings.ttsSpeechRate * 0.85f).coerceIn(0.5f, 2.0f)
+        engine.setSpeechRate(nameSpeechRate)
         engine.setPitch(settings.ttsPitch)
 
-        val fullText = buildFullSentence(settings, recognizedName)
         val tempFile = File(context.cacheDir, "tts_test_preview.wav")
-        val ok = synthesizeBlocking(engine, fullText, tempFile, "utt_test_preview")
+        val ok = try {
+            synthesizeBlocking(engine, recognizedName.trim(), tempFile, "utt_test_preview")
+        } finally {
+            engine.setSpeechRate(settings.ttsSpeechRate)
+        }
         if (!ok || !tempFile.exists()) {
             runCatching { tempFile.delete() }
             return 0
         }
+        val nameBuf = ShortArray(maxTtsSamples)
         val loaded = PcmAudioProcessor.readWavIntoBuffer(
             file = tempFile,
-            outBuffer = outBuffer,
+            outBuffer = nameBuf,
             targetSampleRate = PcmAudioProcessor.SAMPLE_RATE
         )
         runCatching { tempFile.delete() }
-        if (loaded > 0 && settings.enableVoiceNormalization) {
-            PcmAudioProcessor.normalizeRmsInPlace(outBuffer, 0, loaded, settings.targetRmsDb)
+        if (loaded <= 0) return 0
+
+        if (settings.enableVoiceNormalization) {
+            val boostedTargetDb = (settings.targetRmsDb + 4.5f).coerceAtMost(-4f)
+            PcmAudioProcessor.normalizeRmsInPlace(nameBuf, 0, loaded, boostedTargetDb)
+        } else {
+            PcmAudioProcessor.applyGainInPlace(nameBuf, 0, loaded, 1.55f)
         }
-        return loaded
+        PcmAudioProcessor.applyEdgeFadeInPlace(
+            buffer = nameBuf,
+            offset = 0,
+            length = loaded,
+            sampleRate = PcmAudioProcessor.SAMPLE_RATE
+        )
+        return renderTestHybridSentence(settings, nameBuf, loaded, outBuffer)
     }
 
     fun release() {

@@ -14,4 +14,13 @@ Android app hỗ trợ gọi tên bệnh nhân tại bệnh viện / phòng khá
 
 ## Tech Stack
 
-- *Chưa quyết định (TBD)* — sẽ chọn giữa Native Android (Kotlin), Flutter hoặc React Native.
+- **Nền tảng:** Android Native (Kotlin, `minSdk = 28`, `targetSdk = 35`, Java 17)
+- **Giao diện (UI):** Jetpack Compose + Material 3 (`compose-bom:2024.11.00`) với 4 theme pastel (`Lavender Mist`, `Blush Petal`, `Warm Mocha`, `Editorial Slate`)
+- **Âm thanh & DSP:**
+  - `AudioRecord` / `AudioTrack` (24kHz 16-bit Mono PCM, Zero-Allocation `ShortArray` buffers)
+  - Khử nhiễu phần cứng (`NoiseSuppressor`, `AcousticEchoCanceler`) & phần mềm (`High-Pass Filter` + `Adaptive Noise Gate`)
+  - Chuẩn hóa âm lượng RMS, Time-Stretch (Overlap-Add giữ nguyên cao độ) và `DynamicsProcessing` Limiter
+  - Định tuyến loa Bluetooth A2DP/BLE (`BluetoothRouter`) & dịch vụ chạy nền (`ForegroundService`)
+- **Giọng nói (TTS & STT):** Android `TextToSpeech` (tiếng Việt) + Android `SpeechRecognizer` (stream PCM 16kHz qua `ParcelFileDescriptor` trên Android 13+)
+- **Lưu trữ & Kiến trúc:** DataStore Preferences (`SettingsRepository`), Manual DI (`CallerApplication`), JSON Export/Import (`org.json`)
+- **Build & CI/CD:** Gradle Kotlin DSL (R8 minify & shrink resources), GitHub Actions tự động build APK release & tạo GitHub Release
