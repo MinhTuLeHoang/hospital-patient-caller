@@ -225,9 +225,9 @@ object SettingHelpCatalog {
     )
     val sttAutoApprove = SettingHelpInfo(
         title = "Thời gian chờ duyệt AI",
-        whatIsIt = "Thời gian đếm ngược popup cho bạn kiểm tra/sửa lại tên AI nhận diện trước khi phát ra loa.",
-        effectGuide = "• Tăng (1–10 giây): Có thời gian sửa nếu AI nghe nhầm tên.\n• Giảm về 0: Phát ngay lập tức không hỏi lại.",
-        defaultValue = "3 giây"
+        whatIsIt = "Thời gian đếm ngược popup cho bạn kiểm tra/sửa lại tên AI nhận diện trước khi phát ra loa (tính từ lúc popup hiện lên).",
+        effectGuide = "• Tăng (1–20 giây): Có nhiều thời gian sửa nếu AI nghe nhầm tên.\n• Giảm về 0: Phát ngay lập tức không hỏi lại.",
+        defaultValue = "5 giây"
     )
     val noiseReductionLevel = SettingHelpInfo(
         title = "Mức độ khử nhiễu phần mềm (HPF + Noise Gate)",

@@ -149,7 +149,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.ENABLE_AEC] = settings.enableEchoCanceler
             prefs[Keys.ENABLE_STT] = settings.enableSpeechToText
             prefs[Keys.ENABLE_AI_FULL_READ] = settings.enableAiFullRead
-            prefs[Keys.STT_AUTO_APPROVE_SECONDS] = settings.sttAutoApproveSeconds.coerceIn(0, 10)
+            prefs[Keys.STT_AUTO_APPROVE_SECONDS] = settings.sttAutoApproveSeconds.coerceIn(0, 20)
             prefs[Keys.NOISE_REDUCTION_LEVEL] = settings.noiseReductionLevel.name
             prefs[Keys.MIC_GAIN_FACTOR] = settings.micGainFactor.coerceIn(1.0f, 6.0f)
             prefs[Keys.ENABLE_VOICE_NORMALIZATION] = settings.enableVoiceNormalization

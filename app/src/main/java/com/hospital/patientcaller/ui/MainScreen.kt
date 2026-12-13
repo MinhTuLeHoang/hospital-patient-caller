@@ -34,6 +34,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -80,9 +82,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -526,7 +530,17 @@ fun MainScreen(
                         },
                         label = { Text("Tên nhận diện được (chạm để sửa)") },
                         singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(
+                            onDone = { onApproveAiPreview(editedName) }
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .onFocusChanged { focusState ->
+                                if (focusState.isFocused) {
+                                    onPauseAiPreviewCountdown()
+                                }
+                            }
                     )
                     Surface(
                         color = palette.subtle,
@@ -542,25 +556,52 @@ fun MainScreen(
                     }
                 }
             },
-            dismissButton = {
-                TextButton(onClick = onRejectAiPreview) {
-                    Text("Dùng giọng thu", color = palette.inkSecondary)
-                }
-            },
-                confirmButton = {
-                Button(
-                    onClick = { onApproveAiPreview(editedName) },
-                    colors = ButtonDefaults.buttonColors(containerColor = palette.primary)
+            confirmButton = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text(
-                        text = if (pendingPreview.isPaused) {
-                            "Đọc bằng AI"
-                        } else {
-                            "Đọc bằng AI (${pendingPreview.remainingSeconds}s)"
-                        },
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold
-                    )
+                    OutlinedButton(
+                        onClick = onRejectAiPreview,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, palette.border),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "Dùng giọng thu",
+                            color = palette.inkSecondary,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Button(
+                        onClick = { onApproveAiPreview(editedName) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.primary),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = if (pendingPreview.isPaused) {
+                                "Đọc bằng AI"
+                            } else {
+                                "Đọc bằng AI (${pendingPreview.remainingSeconds}s)"
+                            },
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         )
@@ -1201,22 +1242,24 @@ private fun PatientHistoryCard(
                 }
 
                 if (!isEntered) {
+                    val canReplay = !isCurrentlyPlaying && !isQueued
                     OutlinedButton(
                         onClick = onReplay,
-                        border = BorderStroke(1.dp, palette.primary),
+                        enabled = canReplay,
+                        border = BorderStroke(1.dp, if (canReplay) palette.primary else palette.border),
                         contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Replay,
                             contentDescription = null,
-                            tint = palette.primary,
+                            tint = if (canReplay) palette.primary else palette.inkMuted,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = "Gọi lại",
                             fontSize = 13.sp,
-                            color = palette.primary,
+                            color = if (canReplay) palette.primary else palette.inkMuted,
                             fontWeight = FontWeight.SemiBold
                         )
                     }

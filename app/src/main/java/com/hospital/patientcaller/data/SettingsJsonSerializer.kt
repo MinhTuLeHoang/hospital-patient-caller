@@ -81,7 +81,7 @@ object SettingsJsonSerializer {
             enableEchoCanceler = obj.optBoolean("enableEchoCanceler", d.enableEchoCanceler),
             enableSpeechToText = obj.optBoolean("enableSpeechToText", d.enableSpeechToText),
             enableAiFullRead = obj.optBoolean("enableAiFullRead", d.enableAiFullRead),
-            sttAutoApproveSeconds = obj.optInt("sttAutoApproveSeconds", d.sttAutoApproveSeconds).coerceIn(0, 10),
+            sttAutoApproveSeconds = obj.optInt("sttAutoApproveSeconds", d.sttAutoApproveSeconds).coerceIn(0, 20),
             noiseReductionLevel = obj.optString("noiseReductionLevel", d.noiseReductionLevel.name)
                 .let { name -> runCatching { NoiseReductionLevel.valueOf(name) }.getOrNull() }
                 ?: d.noiseReductionLevel,
