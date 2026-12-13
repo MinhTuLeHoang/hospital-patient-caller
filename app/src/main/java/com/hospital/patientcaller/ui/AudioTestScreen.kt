@@ -1,6 +1,8 @@
 package com.hospital.patientcaller.ui
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.core.content.FileProvider
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -63,6 +66,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -73,9 +77,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.launch
 import com.hospital.patientcaller.audio.AudioPipelineStage
 import com.hospital.patientcaller.audio.AudioTestEngine
 import com.hospital.patientcaller.audio.SttDiagnosticResult
@@ -88,6 +94,7 @@ import kotlin.math.roundToInt
 @Composable
 fun AudioTestScreen(
     initialSettings: AppSettings,
+    appVersionName: String,
     audioTestEngine: AudioTestEngine,
     onApplySettings: (AppSettings) -> Unit,
     onBack: () -> Unit
@@ -104,8 +111,12 @@ fun AudioTestScreen(
     }
 
     val palette = LocalAppPalette.current
+    val context = LocalContext.current
+    val coroutineScope = rememberCoroutineScope()
     var draft by remember(initialSettings) { mutableStateOf(initialSettings) }
     var showConfigPanel by remember { mutableStateOf(true) }
+    var isExporting by remember { mutableStateOf(false) }
+    var exportError by remember { mutableStateOf<String?>(null) }
 
     val isRecordingName by audioTestEngine.isRecordingName.collectAsState()
     val isLiveActive by audioTestEngine.isLiveActive.collectAsState()
@@ -118,6 +129,37 @@ fun AudioTestScreen(
     val statusMessage by audioTestEngine.statusMessage.collectAsState()
 
     val currentDraft by rememberUpdatedState(draft)
+
+    val triggerExportZip: () -> Unit = {
+        if (!isExporting && stages.isNotEmpty()) {
+            isExporting = true
+            exportError = null
+            coroutineScope.launch {
+                runCatching {
+                    val zipFile = audioTestEngine.exportTestZip(
+                        context = context,
+                        settings = currentDraft,
+                        appVersionName = appVersionName
+                    )
+                    val uri = FileProvider.getUriForFile(
+                        context,
+                        "${context.packageName}.fileprovider",
+                        zipFile
+                    )
+                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                        type = "application/zip"
+                        putExtra(Intent.EXTRA_STREAM, uri)
+                        putExtra(Intent.EXTRA_SUBJECT, "Audio Lab debug ZIP")
+                        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    }
+                    context.startActivity(Intent.createChooser(shareIntent, "Gửi gói debug Audio Lab"))
+                }.onFailure { err ->
+                    exportError = "Lỗi export ZIP: ${err.message}"
+                }
+                isExporting = false
+            }
+        }
+    }
 
     // Tính toán lại toàn bộ các Row âm thanh ngay khi người dùng chỉnh thông số phần mềm
     LaunchedEffect(
@@ -166,6 +208,24 @@ fun AudioTestScreen(
                         }
                     },
                     actions = {
+                        if (stages.isNotEmpty()) {
+                            IconButton(
+                                onClick = triggerExportZip,
+                                enabled = !isExporting
+                            ) {
+                                if (isExporting) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(18.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.Share,
+                                        contentDescription = "Export ZIP & Chia sẻ"
+                                    )
+                                }
+                            }
+                        }
                         TextButton(onClick = {
                             onApplySettings(draft)
                             audioTestEngine.stopAll()
@@ -200,14 +260,15 @@ fun AudioTestScreen(
                     .padding(horizontal = 14.dp, vertical = 10.dp),
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                if (!statusMessage.isNullOrBlank()) {
+                val displayMsg = exportError ?: statusMessage
+                if (!displayMsg.isNullOrBlank()) {
                     Surface(
                         color = palette.warnBg,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = statusMessage ?: "",
+                            text = displayMsg,
                             color = palette.warnText,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
@@ -275,6 +336,27 @@ fun AudioTestScreen(
                         onRetryStt = { audioTestEngine.rerunSttDiagnostic() },
                         onPlayFullAi = { text -> audioTestEngine.playFullAiPreview(text, draft) }
                     )
+
+                    OutlinedButton(
+                        onClick = triggerExportZip,
+                        enabled = !isExporting,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, palette.primary)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Share,
+                            contentDescription = null,
+                            tint = palette.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = if (isExporting) "Đang đóng gói ZIP..." else "Export toàn bộ tầng âm thanh (.zip) & Chia sẻ",
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.primary
+                        )
+                    }
                 }
 
                 // 2. Bộ chỉnh thông số âm thanh trực tiếp (Live DSP Config)

@@ -12,8 +12,8 @@ android {
         applicationId = "com.hospital.patientcaller"
         minSdk = 28
         targetSdk = 35
-        versionCode = 17
-        versionName = "1.7.1"
+        versionCode = 18
+        versionName = "1.8.0"
     }
 
     signingConfigs {
