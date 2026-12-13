@@ -22,6 +22,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.hospital.patientcaller.audio.AudioShiftService
 import com.hospital.patientcaller.data.AppLogger
+import com.hospital.patientcaller.data.AppUpdateChecker
 import com.hospital.patientcaller.data.CallStatus
 import com.hospital.patientcaller.data.PatientDebugExporter
 import com.hospital.patientcaller.ui.AudioTestScreen
@@ -104,6 +105,7 @@ class MainActivity : ComponentActivity() {
                 // Lazy Init audio/TTS trên Dispatchers.IO sau khi UI đã render
                 LaunchedEffect(Unit) {
                     app.hybridAnnouncerEngine.ensureInitializedAsync()
+                    AppUpdateChecker.cleanupOldApks(applicationContext)
                 }
 
                 // Tự động bật/tắt dịch vụ Giữ nền theo cấu hình

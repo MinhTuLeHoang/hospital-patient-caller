@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.ContentCopy
@@ -29,15 +30,19 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
@@ -59,13 +64,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.hospital.patientcaller.audio.BluetoothAudioDevice
+import com.hospital.patientcaller.data.AppReleaseInfo
 import com.hospital.patientcaller.data.AppSettings
+import com.hospital.patientcaller.data.AppUpdateChecker
 import com.hospital.patientcaller.data.MicTriggerMode
 import com.hospital.patientcaller.data.NoiseReductionLevel
 import com.hospital.patientcaller.data.RoomPreset
@@ -90,11 +99,19 @@ fun SettingsScreen(
     BackHandler(onBack = onBack)
 
     val palette = LocalAppPalette.current
+    val context = LocalContext.current
     val clipboard = LocalClipboardManager.current
+    val uriHandler = LocalUriHandler.current
     val snackbarHostState = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var draft by remember(initialSettings) { mutableStateOf(initialSettings) }
     var showResetConfirm by remember { mutableStateOf(false) }
+
+    var isCheckingUpdate by remember { mutableStateOf(false) }
+    var availableRelease by remember { mutableStateOf<AppReleaseInfo?>(null) }
+    var isDownloadingUpdate by remember { mutableStateOf(false) }
+    var downloadProgress by remember { mutableStateOf(0) }
+    var downloadedApkFile by remember { mutableStateOf<java.io.File?>(null) }
 
     ThemedPatternBackground {
         Scaffold(
@@ -656,6 +673,73 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.width(8.dp))
                     Text("Xem nhật ký chẩn đoán ($logCount dòng)")
                 }
+
+                HorizontalDivider(color = palette.border)
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Phiên bản hiện tại",
+                            fontSize = 12.sp,
+                            color = palette.inkMuted
+                        )
+                        Text(
+                            text = if (appVersionName.isNotBlank()) "v$appVersionName" else "Không rõ",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.inkPrimary
+                        )
+                    }
+                    OutlinedButton(
+                        onClick = {
+                            if (isCheckingUpdate) return@OutlinedButton
+                            isCheckingUpdate = true
+                            scope.launch {
+                                AppUpdateChecker.checkLatestRelease(appVersionName)
+                                    .onSuccess { release ->
+                                        if (release == null) {
+                                            snackbarHostState.showSnackbar("Bạn đang dùng phiên bản mới nhất (v$appVersionName)")
+                                        } else {
+                                            downloadedApkFile = null
+                                            downloadProgress = 0
+                                            availableRelease = release
+                                        }
+                                    }
+                                    .onFailure { err ->
+                                        snackbarHostState.showSnackbar("Không kiểm tra được cập nhật: ${err.message}")
+                                    }
+                                isCheckingUpdate = false
+                            }
+                        },
+                        enabled = !isCheckingUpdate,
+                        shape = RoundedCornerShape(10.dp),
+                        contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+                    ) {
+                        if (isCheckingUpdate) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(16.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            Icon(
+                                imageVector = Icons.Default.SystemUpdate,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isCheckingUpdate) "Đang kiểm tra..." else "Kiểm tra cập nhật",
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
             }
 
             Button(
@@ -701,6 +785,129 @@ fun SettingsScreen(
             dismissButton = {
                 TextButton(onClick = { showResetConfirm = false }) {
                     Text("Hủy")
+                }
+            }
+        )
+    }
+
+    val release = availableRelease
+    if (release != null) {
+        val sizeMbText = if (release.sizeBytes > 0) {
+            String.format("%.1f MB", release.sizeBytes / (1024f * 1024f))
+        } else {
+            ""
+        }
+        AlertDialog(
+            onDismissRequest = {
+                if (!isDownloadingUpdate) {
+                    availableRelease = null
+                }
+            },
+            containerColor = palette.surface,
+            title = {
+                Text(
+                    text = "Có bản cập nhật mới v${release.versionName}",
+                    fontWeight = FontWeight.Bold,
+                    color = palette.inkPrimary
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = buildString {
+                            append("Phiên bản hiện tại: v$appVersionName")
+                            if (sizeMbText.isNotEmpty()) append(" • Dung lượng: $sizeMbText")
+                        },
+                        fontSize = 13.sp,
+                        color = palette.inkSecondary
+                    )
+                    if (release.releaseNotes.isNotBlank()) {
+                        Text(
+                            text = release.releaseNotes.take(400),
+                            fontSize = 12.sp,
+                            color = palette.inkMuted
+                        )
+                    }
+                    if (isDownloadingUpdate) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            LinearProgressIndicator(
+                                progress = { (downloadProgress / 100f).coerceIn(0f, 1f) },
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Text(
+                                text = "Đang tải APK... $downloadProgress%",
+                                fontSize = 12.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.primary
+                            )
+                        }
+                    } else if (downloadedApkFile != null) {
+                        Text(
+                            text = "Đã tải xong! File cài đặt sẽ tự động được dọn sạch ở lần mở app sau.",
+                            fontSize = 12.sp,
+                            color = palette.primary,
+                            fontWeight = FontWeight.Medium
+                        )
+                    }
+                }
+            },
+            dismissButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(
+                        onClick = {
+                            runCatching { uriHandler.openUri(release.htmlUrl) }
+                        },
+                        enabled = !isDownloadingUpdate
+                    ) {
+                        Text("Mở GitHub", fontSize = 13.sp)
+                    }
+                    TextButton(
+                        onClick = { availableRelease = null },
+                        enabled = !isDownloadingUpdate
+                    ) {
+                        Text("Để sau", fontSize = 13.sp)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isDownloadingUpdate,
+                    onClick = {
+                        val readyFile = downloadedApkFile
+                        if (readyFile != null && readyFile.exists()) {
+                            val opened = AppUpdateChecker.installApk(context, readyFile)
+                            if (!opened) {
+                                scope.launch {
+                                    snackbarHostState.showSnackbar("Hãy bật 'Cho phép cài đặt từ nguồn này' rồi bấm Cài đặt lại")
+                                }
+                            }
+                        } else {
+                            isDownloadingUpdate = true
+                            downloadProgress = 0
+                            scope.launch {
+                                AppUpdateChecker.downloadApk(
+                                    context = context,
+                                    downloadUrl = release.downloadUrl,
+                                    fileName = release.assetName,
+                                    onProgress = { pct -> downloadProgress = pct }
+                                ).onSuccess { apk ->
+                                    downloadedApkFile = apk
+                                    val opened = AppUpdateChecker.installApk(context, apk)
+                                    if (!opened) {
+                                        snackbarHostState.showSnackbar("Hãy bật 'Cho phép từ nguồn này' rồi bấm Cài đặt ngay")
+                                    }
+                                }.onFailure { err ->
+                                    snackbarHostState.showSnackbar("Lỗi tải cập nhật: ${err.message}")
+                                }
+                                isDownloadingUpdate = false
+                            }
+                        }
+                    }
+                ) {
+                    Text(
+                        text = if (downloadedApkFile != null) "Cài đặt ngay" else "Tải & Cài đặt",
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         )
