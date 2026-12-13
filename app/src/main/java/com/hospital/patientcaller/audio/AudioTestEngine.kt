@@ -615,7 +615,7 @@ class AudioTestEngine(
             list += AudioPipelineStage(
                 id = "final_hybrid",
                 title = "5. Câu ghép hoàn chỉnh (Phát qua Limiter)",
-                subtitle = "\"${settings.prefixText}\" + [Tên thu] + \"${settings.suffixText}\"",
+                subtitle = "\"${settings.prefixText}\" + [Tên thu] + \"${settings.effectiveSuffixText()}\"",
                 configTag = "Padding ${settings.splicePaddingMs}ms • Ceiling ${settings.limiterCeilingDb.toInt()} dBFS",
                 pcm = sentenceCopy,
                 length = sentenceLen,

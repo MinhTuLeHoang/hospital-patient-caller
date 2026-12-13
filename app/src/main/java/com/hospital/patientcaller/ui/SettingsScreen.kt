@@ -20,9 +20,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BugReport
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
@@ -66,6 +68,7 @@ import com.hospital.patientcaller.audio.BluetoothAudioDevice
 import com.hospital.patientcaller.data.AppSettings
 import com.hospital.patientcaller.data.MicTriggerMode
 import com.hospital.patientcaller.data.NoiseReductionLevel
+import com.hospital.patientcaller.data.RoomPreset
 import com.hospital.patientcaller.data.SettingsJsonSerializer
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -173,7 +176,7 @@ fun SettingsScreen(
                 )
 
                 SettingLabelWithHelp(
-                    text = "Câu kết thúc (Suffix)",
+                    text = "Từ nối sau tên (Suffix)",
                     help = SettingHelpCatalog.suffixText
                 )
                 OutlinedTextField(
@@ -182,6 +185,80 @@ fun SettingsScreen(
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
+
+                SettingLabelWithHelp(
+                    text = "Danh sách phòng siêu âm (Label & Tên đọc)",
+                    help = SettingHelpCatalog.roomPresets
+                )
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    draft.roomPresets.forEachIndexed { idx, room ->
+                        FilterChip(
+                            selected = draft.selectedRoomIndex == idx,
+                            onClick = { draft = draft.copy(selectedRoomIndex = idx) },
+                            label = { Text("Phòng ${room.label.ifBlank { "#${idx + 1}" }}") }
+                        )
+                    }
+                }
+                draft.roomPresets.forEachIndexed { idx, room ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        OutlinedTextField(
+                            value = room.label,
+                            onValueChange = { newLabel ->
+                                val updated = draft.roomPresets.toMutableList()
+                                updated[idx] = room.copy(label = newLabel)
+                                draft = draft.copy(roomPresets = updated)
+                            },
+                            label = { Text("Label") },
+                            singleLine = true,
+                            modifier = Modifier.width(84.dp)
+                        )
+                        OutlinedTextField(
+                            value = room.value,
+                            onValueChange = { newVal ->
+                                val updated = draft.roomPresets.toMutableList()
+                                updated[idx] = room.copy(value = newVal)
+                                draft = draft.copy(roomPresets = updated)
+                            },
+                            label = { Text("Tên đọc") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f)
+                        )
+                        IconButton(
+                            onClick = {
+                                if (draft.roomPresets.size > 1) {
+                                    val updated = draft.roomPresets.toMutableList().apply { removeAt(idx) }
+                                    val nextIdx = draft.selectedRoomIndex.coerceIn(0, updated.lastIndex)
+                                    draft = draft.copy(roomPresets = updated, selectedRoomIndex = nextIdx)
+                                }
+                            },
+                            enabled = draft.roomPresets.size > 1
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.DeleteOutline,
+                                contentDescription = "Xóa phòng",
+                                tint = if (draft.roomPresets.size > 1) palette.inkMuted else palette.border
+                            )
+                        }
+                    }
+                }
+                TextButton(
+                    onClick = {
+                        val nextNum = draft.roomPresets.size + 1
+                        val updated = draft.roomPresets + RoomPreset(
+                            label = "$nextNum",
+                            value = "phòng siêu âm số $nextNum"
+                        )
+                        draft = draft.copy(roomPresets = updated)
+                    }
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Thêm phòng")
+                }
 
                 FloatSliderSetting(
                     title = "Tốc độ đọc TTS (Giọng AI)",

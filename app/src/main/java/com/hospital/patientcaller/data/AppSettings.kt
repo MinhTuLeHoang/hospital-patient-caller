@@ -19,6 +19,17 @@ enum class AppThemeId(val title: String, val subtitle: String) {
     EDITORIAL_SLATE("Editorial Slate", "Thanh lịch, tối giản & hiện đại")
 }
 
+data class RoomPreset(
+    val label: String,
+    val value: String
+)
+
+val DefaultRoomPresets = listOf(
+    RoomPreset(label = "1", value = "phòng siêu âm số 1"),
+    RoomPreset(label = "2", value = "phòng siêu âm số 2"),
+    RoomPreset(label = "VIP", value = "phòng siêu âm VIP")
+)
+
 /**
  * Toàn bộ tham số cấu hình của ứng dụng (Zero Hardcode).
  * Mọi ngưỡng DSP, thời gian chờ, câu mẫu và hành vi UI đều đọc từ đây.
@@ -26,7 +37,9 @@ enum class AppThemeId(val title: String, val subtitle: String) {
 data class AppSettings(
     // 1. Câu gọi & Lặp lại
     val prefixText: String = "Xin mời bệnh nhân",
-    val suffixText: String = "tới phòng siêu âm",
+    val suffixText: String = "đến",
+    val roomPresets: List<RoomPreset> = DefaultRoomPresets,
+    val selectedRoomIndex: Int = 0,
     val ttsSpeechRate: Float = 1.0f,
     val ttsPitch: Float = 1.0f,
     val recordedVoiceSpeed: Float = 1.0f,
@@ -61,4 +74,15 @@ data class AppSettings(
     val dimAfterIdleSeconds: Int = 30,
     val dimBrightnessLevel: Float = 0.01f,
     val statusMessageDurationSeconds: Int = 5
-)
+) {
+    fun activeRoomOrNull(): RoomPreset? {
+        if (roomPresets.isEmpty()) return null
+        return roomPresets[selectedRoomIndex.coerceIn(0, roomPresets.lastIndex)]
+    }
+
+    fun effectiveSuffixText(): String {
+        val base = suffixText.trim()
+        val roomVal = activeRoomOrNull()?.value?.trim().orEmpty()
+        return listOf(base, roomVal).filter { it.isNotEmpty() }.joinToString(" ")
+    }
+}
