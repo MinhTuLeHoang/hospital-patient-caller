@@ -161,7 +161,7 @@ object SettingHelpCatalog {
         title = "Tốc độ đọc TTS (Giọng AI)",
         whatIsIt = "Tốc độ nói của giọng AI đọc câu mẫu hoặc đọc cả câu.",
         effectGuide = "• Tăng (> 1.0x): AI đọc nhanh hơn, gọi nhiều lượt nhanh.\n• Giảm (< 1.0x): AI đọc chậm, rõ chữ cho người lớn tuổi.",
-        defaultValue = "1.00x"
+        defaultValue = "0.95x"
     )
     val recordedVoiceSpeed = SettingHelpInfo(
         title = "Tốc độ giọng thu âm",
@@ -191,7 +191,7 @@ object SettingHelpCatalog {
         title = "Khoảng nghỉ ghép nối (Padding)",
         whatIsIt = "Khoảng nghỉ ngắn chèn giữa câu AI mở đầu -> tên bạn thu -> câu AI kết thúc.",
         effectGuide = "• Tăng: Câu nghe tách bạch hơn giữa giọng AI và giọng thật.\n• Giảm (0 ms): Nối sát liên tục.",
-        defaultValue = "120 ms"
+        defaultValue = "80 ms"
     )
     val leadInSilenceMs = SettingHelpInfo(
         title = "Im lặng mở đầu Bluetooth (Lead-in)",
@@ -244,8 +244,8 @@ object SettingHelpCatalog {
     val micGain = SettingHelpInfo(
         title = "Hệ số kích âm Micro (Gain)",
         whatIsIt = "Khuếch đại độ lớn âm thanh thu từ micro trước khi xử lý.",
-        effectGuide = "• Tăng (> 2.0x): Giúp bắt được giọng nói nhỏ/xa micro. Cẩn thận: tăng quá cao sẽ gây vỡ tiếng (Clipping % > 0%).\n• Giảm (1.0x): Giữ nguyên âm lượng gốc.",
-        defaultValue = "2.0x"
+        effectGuide = "• Tăng (> 2.5x): Giúp bắt được giọng nói nhỏ/xa micro. Cẩn thận: tăng quá cao sẽ gây vỡ tiếng (Clipping % > 0%).\n• Giảm (1.0x): Giữ nguyên âm lượng gốc.",
+        defaultValue = "2.5x"
     )
     val voiceNormalization = SettingHelpInfo(
         title = "Cân bằng âm lượng giọng nói (RMS)",

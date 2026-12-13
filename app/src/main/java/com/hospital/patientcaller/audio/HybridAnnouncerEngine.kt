@@ -222,10 +222,13 @@ class HybridAnnouncerEngine(
             }
         }
 
+        val templateTargetDb = (settings.targetRmsDb - 5.0f).coerceAtLeast(-28f)
         prefixSampleCount = if (settings.prefixText.isNotBlank() && prefixFile.exists()) {
             val count = PcmAudioProcessor.readWavIntoBuffer(prefixFile, prefixBuffer, PcmAudioProcessor.SAMPLE_RATE)
             if (settings.enableVoiceNormalization) {
-                PcmAudioProcessor.normalizeRmsInPlace(prefixBuffer, 0, count, settings.targetRmsDb)
+                PcmAudioProcessor.normalizeRmsInPlace(prefixBuffer, 0, count, templateTargetDb)
+            } else {
+                PcmAudioProcessor.applyGainInPlace(prefixBuffer, 0, count, 0.56f)
             }
             count
         } else {
@@ -234,7 +237,9 @@ class HybridAnnouncerEngine(
         suffixSampleCount = if (effectiveSuffix.isNotBlank() && suffixFile.exists()) {
             val count = PcmAudioProcessor.readWavIntoBuffer(suffixFile, suffixBuffer, PcmAudioProcessor.SAMPLE_RATE)
             if (settings.enableVoiceNormalization) {
-                PcmAudioProcessor.normalizeRmsInPlace(suffixBuffer, 0, count, settings.targetRmsDb)
+                PcmAudioProcessor.normalizeRmsInPlace(suffixBuffer, 0, count, templateTargetDb)
+            } else {
+                PcmAudioProcessor.applyGainInPlace(suffixBuffer, 0, count, 0.56f)
             }
             count
         } else {
@@ -410,11 +415,17 @@ class HybridAnnouncerEngine(
         if (!_isRecordingName.value && recordJob?.isActive != true) return
         _isRecordingName.value = false
         keepCapturingAudio = false
-        runCatching { activeRecord?.stop() }
-        recordJob?.cancel()
-        recordedSampleCount = 0
         _micRmsNormalized.value = 0f
         emitStatus("Đã hủy lượt thu.")
+
+        // Đẩy AudioRecord.stop() sang Dispatchers.IO để Main Thread phản hồi tức thì (< 1ms)
+        val jobToCancel = recordJob
+        val recToStop = activeRecord
+        scope.launch {
+            runCatching { recToStop?.stop() }
+            jobToCancel?.cancel()
+            recordedSampleCount = 0
+        }
     }
 
     fun stopRecordingAndAnnounce() {
