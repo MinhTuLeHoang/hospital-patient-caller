@@ -2,6 +2,7 @@ package com.hospital.patientcaller
 
 import android.app.Application
 import com.hospital.patientcaller.audio.AudioSessionCoordinator
+import com.hospital.patientcaller.audio.AudioTestEngine
 import com.hospital.patientcaller.audio.BluetoothRouter
 import com.hospital.patientcaller.audio.HybridAnnouncerEngine
 import com.hospital.patientcaller.audio.LiveIntercomEngine
@@ -62,6 +63,15 @@ class CallerApplication : Application() {
             noiseFilterProcessor = noiseFilterProcessor,
             coordinator = audioSessionCoordinator,
             patientNameTranscriber = patientNameTranscriber
+        )
+    }
+
+    val audioTestEngine: AudioTestEngine by lazy {
+        AudioTestEngine(
+            bluetoothRouter = bluetoothRouter,
+            coordinator = audioSessionCoordinator,
+            patientNameTranscriber = patientNameTranscriber,
+            hybridAnnouncerEngine = hybridAnnouncerEngine
         )
     }
 }
