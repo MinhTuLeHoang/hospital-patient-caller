@@ -954,17 +954,14 @@ private fun TemplatePreviewChip(
                     border = BorderStroke(1.dp, palette.primary),
                     shape = CircleShape,
                     modifier = Modifier
-                        .defaultMinSize(minWidth = 28.dp, minHeight = 28.dp)
+                        .size(30.dp)
                         .clip(CircleShape)
                         .clickable(onClick = onCycleRoom)
                 ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
-                    ) {
+                    Box(contentAlignment = Alignment.Center) {
                         Text(
                             text = activeRoom.label,
-                            fontSize = 11.sp,
+                            fontSize = if (activeRoom.label.length >= 3) 9.sp else 12.sp,
                             fontWeight = FontWeight.Bold,
                             color = palette.primary,
                             maxLines = 1,
@@ -1147,8 +1144,8 @@ private fun ThumbZoneControls(
             // Vùng thùng rác nổi phía trên nút thu (kéo ngón tay vào để hủy chiêu)
             androidx.compose.animation.AnimatedVisibility(
                 visible = isRecordingName,
-                enter = fadeIn() + scaleIn(initialScale = 0.85f),
-                exit = fadeOut() + scaleOut(targetScale = 0.85f),
+                enter = fadeIn(tween(120)) + scaleIn(tween(120), initialScale = 0.85f),
+                exit = fadeOut(tween(110)) + scaleOut(tween(110), targetScale = 0.85f),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .offset(y = (-64).dp)
