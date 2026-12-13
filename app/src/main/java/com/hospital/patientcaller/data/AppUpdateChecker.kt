@@ -23,6 +23,13 @@ data class AppReleaseInfo(
     val htmlUrl: String
 )
 
+data class ApkCleanupResult(
+    val foundCount: Int,
+    val deletedCount: Int,
+    val failedCount: Int,
+    val freedBytes: Long
+)
+
 /**
  * Kiểm tra, tải và cài đặt bản cập nhật APK trực tiếp từ GitHub Releases (0 KB dependency).
  * Tự động dọn file APK trong `cacheDir/updates` sau khi cài đặt ở lần mở app kế tiếp.
@@ -175,13 +182,34 @@ object AppUpdateChecker {
         cleanupOldApksSync(context)
     }
 
-    private fun cleanupOldApksSync(context: Context) {
+    suspend fun cleanupOldApksWithReport(context: Context): ApkCleanupResult =
+        withContext(Dispatchers.IO) {
+            cleanupOldApksSync(context)
+        }
+
+    private fun cleanupOldApksSync(context: Context): ApkCleanupResult {
         val updatesDir = File(context.cacheDir, "updates")
-        if (updatesDir.exists()) {
-            updatesDir.listFiles()?.forEach { file ->
-                runCatching { file.delete() }
+        if (!updatesDir.exists()) return ApkCleanupResult(0, 0, 0, 0L)
+        val files = updatesDir.listFiles() ?: return ApkCleanupResult(0, 0, 0, 0L)
+        var deleted = 0
+        var failed = 0
+        var freed = 0L
+        files.forEach { file ->
+            val size = file.length()
+            val ok = runCatching { file.delete() }.getOrDefault(false)
+            if (ok) {
+                deleted++
+                freed += size
+            } else {
+                failed++
             }
         }
+        return ApkCleanupResult(
+            foundCount = files.size,
+            deletedCount = deleted,
+            failedCount = failed,
+            freedBytes = freed
+        )
     }
 
     internal fun isNewerVersion(remote: String, current: String): Boolean {

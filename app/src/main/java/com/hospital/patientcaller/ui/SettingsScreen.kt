@@ -23,6 +23,7 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.ContentPaste
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -699,6 +700,17 @@ fun SettingsScreen(
                             if (isCheckingUpdate) return@OutlinedButton
                             isCheckingUpdate = true
                             scope.launch {
+                                val cleanup = AppUpdateChecker.cleanupOldApksWithReport(context)
+                                if (cleanup.foundCount > 0) {
+                                    val freedMb = String.format("%.1f MB", cleanup.freedBytes / (1024f * 1024f))
+                                    val cleanupMsg = if (cleanup.failedCount == 0) {
+                                        "Phát hiện ${cleanup.foundCount} file APK cũ — đã xóa thành công ($freedMb)"
+                                    } else {
+                                        "Phát hiện ${cleanup.foundCount} file APK cũ — xóa xong ${cleanup.deletedCount}, lỗi ${cleanup.failedCount} file"
+                                    }
+                                    snackbarHostState.showSnackbar(cleanupMsg)
+                                }
+
                                 AppUpdateChecker.checkLatestRelease(appVersionName)
                                     .onSuccess { release ->
                                         if (release == null) {
@@ -805,11 +817,31 @@ fun SettingsScreen(
             },
             containerColor = palette.surface,
             title = {
-                Text(
-                    text = "Có bản cập nhật mới v${release.versionName}",
-                    fontWeight = FontWeight.Bold,
-                    color = palette.inkPrimary
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "Có bản cập nhật mới v${release.versionName}",
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 17.sp,
+                        color = palette.inkPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(
+                        onClick = { availableRelease = null },
+                        enabled = !isDownloadingUpdate,
+                        modifier = Modifier.size(30.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Close,
+                            contentDescription = "Đóng",
+                            tint = palette.inkMuted,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -851,63 +883,80 @@ fun SettingsScreen(
                     }
                 }
             },
-            dismissButton = {
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    TextButton(
+            confirmButton = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
                         onClick = {
                             runCatching { uriHandler.openUri(release.htmlUrl) }
                         },
-                        enabled = !isDownloadingUpdate
+                        enabled = !isDownloadingUpdate,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, palette.border),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
                     ) {
-                        Text("Mở GitHub", fontSize = 13.sp)
+                        Text(
+                            text = "Mở GitHub",
+                            fontSize = 13.sp,
+                            color = palette.inkSecondary,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    TextButton(
-                        onClick = { availableRelease = null },
-                        enabled = !isDownloadingUpdate
-                    ) {
-                        Text("Để sau", fontSize = 13.sp)
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = !isDownloadingUpdate,
-                    onClick = {
-                        val readyFile = downloadedApkFile
-                        if (readyFile != null && readyFile.exists()) {
-                            val opened = AppUpdateChecker.installApk(context, readyFile)
-                            if (!opened) {
-                                scope.launch {
-                                    snackbarHostState.showSnackbar("Hãy bật 'Cho phép cài đặt từ nguồn này' rồi bấm Cài đặt lại")
-                                }
-                            }
-                        } else {
-                            isDownloadingUpdate = true
-                            downloadProgress = 0
-                            scope.launch {
-                                AppUpdateChecker.downloadApk(
-                                    context = context,
-                                    downloadUrl = release.downloadUrl,
-                                    fileName = release.assetName,
-                                    onProgress = { pct -> downloadProgress = pct }
-                                ).onSuccess { apk ->
-                                    downloadedApkFile = apk
-                                    val opened = AppUpdateChecker.installApk(context, apk)
-                                    if (!opened) {
-                                        snackbarHostState.showSnackbar("Hãy bật 'Cho phép từ nguồn này' rồi bấm Cài đặt ngay")
+                    Button(
+                        enabled = !isDownloadingUpdate,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp),
+                        onClick = {
+                            val readyFile = downloadedApkFile
+                            if (readyFile != null && readyFile.exists()) {
+                                val opened = AppUpdateChecker.installApk(context, readyFile)
+                                if (!opened) {
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("Hãy bật 'Cho phép cài đặt từ nguồn này' rồi bấm Cài đặt lại")
                                     }
-                                }.onFailure { err ->
-                                    snackbarHostState.showSnackbar("Lỗi tải cập nhật: ${err.message}")
                                 }
-                                isDownloadingUpdate = false
+                            } else {
+                                isDownloadingUpdate = true
+                                downloadProgress = 0
+                                scope.launch {
+                                    AppUpdateChecker.downloadApk(
+                                        context = context,
+                                        downloadUrl = release.downloadUrl,
+                                        fileName = release.assetName,
+                                        onProgress = { pct -> downloadProgress = pct }
+                                    ).onSuccess { apk ->
+                                        downloadedApkFile = apk
+                                        val opened = AppUpdateChecker.installApk(context, apk)
+                                        if (!opened) {
+                                            snackbarHostState.showSnackbar("Hãy bật 'Cho phép từ nguồn này' rồi bấm Cài đặt ngay")
+                                        }
+                                    }.onFailure { err ->
+                                        snackbarHostState.showSnackbar("Lỗi tải cập nhật: ${err.message}")
+                                    }
+                                    isDownloadingUpdate = false
+                                }
                             }
                         }
+                    ) {
+                        Text(
+                            text = if (downloadedApkFile != null) "Cài đặt ngay" else "Tải & Cài đặt",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                ) {
-                    Text(
-                        text = if (downloadedApkFile != null) "Cài đặt ngay" else "Tải & Cài đặt",
-                        fontWeight = FontWeight.Bold
-                    )
                 }
             }
         )
