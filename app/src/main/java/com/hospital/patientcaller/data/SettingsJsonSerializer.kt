@@ -1,5 +1,6 @@
 package com.hospital.patientcaller.data
 
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
@@ -20,6 +21,15 @@ object SettingsJsonSerializer {
         val cfg = JSONObject().apply {
             put("prefixText", settings.prefixText)
             put("suffixText", settings.suffixText)
+            put("roomPresets", JSONArray().apply {
+                settings.roomPresets.forEach { room ->
+                    put(JSONObject().apply {
+                        put("label", room.label)
+                        put("value", room.value)
+                    })
+                }
+            })
+            put("selectedRoomIndex", settings.selectedRoomIndex)
             put("ttsSpeechRate", settings.ttsSpeechRate.toDouble())
             put("ttsPitch", settings.ttsPitch.toDouble())
             put("recordedVoiceSpeed", settings.recordedVoiceSpeed.toDouble())
@@ -63,10 +73,25 @@ object SettingsJsonSerializer {
         val root = JSONObject(trimmed)
         val obj = root.optJSONObject("settings") ?: root
         val d = AppSettings()
+        val parsedRooms = obj.optJSONArray("roomPresets")?.let { arr ->
+            val list = mutableListOf<RoomPreset>()
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val label = item.optString("label", "").trim()
+                val value = item.optString("value", "").trim()
+                if (label.isNotEmpty() || value.isNotEmpty()) {
+                    list += RoomPreset(label = label.ifEmpty { value }, value = value.ifEmpty { label })
+                }
+            }
+            list.ifEmpty { null }
+        } ?: d.roomPresets
 
         AppSettings(
             prefixText = obj.optString("prefixText", d.prefixText),
             suffixText = obj.optString("suffixText", d.suffixText),
+            roomPresets = parsedRooms,
+            selectedRoomIndex = obj.optInt("selectedRoomIndex", d.selectedRoomIndex)
+                .coerceIn(0, (parsedRooms.size - 1).coerceAtLeast(0)),
             ttsSpeechRate = obj.optDouble("ttsSpeechRate", d.ttsSpeechRate.toDouble()).toFloat().coerceIn(0.5f, 2.0f),
             ttsPitch = obj.optDouble("ttsPitch", d.ttsPitch.toDouble()).toFloat().coerceIn(0.5f, 1.5f),
             recordedVoiceSpeed = obj.optDouble("recordedVoiceSpeed", d.recordedVoiceSpeed.toDouble()).toFloat().coerceIn(0.75f, 1.5f),

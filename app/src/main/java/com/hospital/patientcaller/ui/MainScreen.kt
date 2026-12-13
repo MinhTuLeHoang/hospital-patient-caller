@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -127,6 +128,7 @@ fun MainScreen(
     onRefreshBluetooth: () -> Unit,
     onOpenBluetoothSystemSettings: () -> Unit,
     onOpenSettings: () -> Unit,
+    onCycleRoom: () -> Unit,
     onStartRecordName: () -> Unit,
     onStopRecordName: () -> Unit,
     onStartLiveIntercom: () -> Unit,
@@ -382,6 +384,7 @@ fun MainScreen(
                 // 4. Vùng ngón cái (Thumb Zone) ở đáy màn hình: Preview câu + Nút phụ + Nút gọi chính
                 TemplatePreviewChip(
                     settings = settings,
+                    onCycleRoom = onCycleRoom,
                     onClick = onOpenSettings
                 )
 
@@ -548,7 +551,7 @@ fun MainScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
-                            text = "\"${settings.prefixText} ${editedName.ifBlank { pendingPreview.recognizedName }} ${settings.suffixText}\"",
+                            text = "\"${settings.prefixText} ${editedName.ifBlank { pendingPreview.recognizedName }} ${settings.effectiveSuffixText()}\"",
                             fontSize = 13.sp,
                             color = palette.inkSecondary,
                             modifier = Modifier.padding(10.dp)
@@ -904,9 +907,13 @@ private fun ReservedAlertSlot(statusMessage: String?) {
 @Composable
 private fun TemplatePreviewChip(
     settings: AppSettings,
+    onCycleRoom: () -> Unit,
     onClick: () -> Unit
 ) {
     val palette = LocalAppPalette.current
+    val activeRoom = settings.activeRoomOrNull()
+    val effectiveSuffix = settings.effectiveSuffixText()
+
     Surface(
         color = palette.surface.copy(alpha = 0.88f),
         border = BorderStroke(1.dp, palette.border),
@@ -917,17 +924,45 @@ private fun TemplatePreviewChip(
             .clickable(onClick = onClick)
     ) {
         Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
             verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            if (activeRoom != null) {
+                Surface(
+                    color = palette.primarySoft,
+                    border = BorderStroke(1.dp, palette.primary),
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .defaultMinSize(minWidth = 28.dp, minHeight = 28.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onCycleRoom)
+                ) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
+                    ) {
+                        Text(
+                            text = activeRoom.label,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = palette.primary,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                }
+            }
             Text(
                 text = buildAnnotatedString {
                     append("\"${settings.prefixText} ")
                     withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = palette.primary)) {
-                        append("[Tên thu âm]")
+                        append("[Tên]")
                     }
-                    append(" ${settings.suffixText}\" (×${settings.repeatCount})")
+                    if (effectiveSuffix.isNotEmpty()) {
+                        append(" $effectiveSuffix")
+                    }
+                    append("\" (×${settings.repeatCount})")
                 },
                 fontSize = 12.sp,
                 color = palette.inkSecondary,

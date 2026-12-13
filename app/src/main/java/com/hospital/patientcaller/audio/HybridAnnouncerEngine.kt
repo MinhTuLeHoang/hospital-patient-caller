@@ -188,7 +188,8 @@ class HybridAnnouncerEngine(
     }
 
     suspend fun ensureTemplatesRendered(settings: AppSettings) {
-        val key = "${settings.prefixText}|${settings.suffixText}|${settings.ttsSpeechRate}|${settings.ttsPitch}|${settings.enableVoiceNormalization}|${settings.targetRmsDb}"
+        val effectiveSuffix = settings.effectiveSuffixText()
+        val key = "${settings.prefixText}|$effectiveSuffix|${settings.ttsSpeechRate}|${settings.ttsPitch}|${settings.enableVoiceNormalization}|${settings.targetRmsDb}"
         if (lastRenderedKey == null && ttsKeyFile.exists()) {
             lastRenderedKey = runCatching { ttsKeyFile.readText() }.getOrNull()
         }
@@ -207,8 +208,8 @@ class HybridAnnouncerEngine(
                     prefixSampleCount = 0
                 }
 
-                if (settings.suffixText.isNotBlank()) {
-                    allOk = allOk && synthesizeBlocking(engine, settings.suffixText, suffixFile, "utt_suffix")
+                if (effectiveSuffix.isNotBlank()) {
+                    allOk = allOk && synthesizeBlocking(engine, effectiveSuffix, suffixFile, "utt_suffix")
                 } else {
                     suffixSampleCount = 0
                 }
@@ -229,7 +230,7 @@ class HybridAnnouncerEngine(
         } else {
             0
         }
-        suffixSampleCount = if (settings.suffixText.isNotBlank() && suffixFile.exists()) {
+        suffixSampleCount = if (effectiveSuffix.isNotBlank() && suffixFile.exists()) {
             val count = PcmAudioProcessor.readWavIntoBuffer(suffixFile, suffixBuffer, PcmAudioProcessor.SAMPLE_RATE)
             if (settings.enableVoiceNormalization) {
                 PcmAudioProcessor.normalizeRmsInPlace(suffixBuffer, 0, count, settings.targetRmsDb)

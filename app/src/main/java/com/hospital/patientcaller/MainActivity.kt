@@ -254,6 +254,16 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                                 onOpenSettings = { currentScreen = AppScreen.SETTINGS },
+                                onCycleRoom = {
+                                    if (settings.roomPresets.isNotEmpty()) {
+                                        val nextIndex = (settings.selectedRoomIndex + 1) % settings.roomPresets.size
+                                        val updated = settings.copy(selectedRoomIndex = nextIndex)
+                                        scope.launch {
+                                            app.settingsRepository.saveSettings(updated)
+                                            app.hybridAnnouncerEngine.ensureTemplatesRendered(updated)
+                                        }
+                                    }
+                                },
                                 onStartRecordName = {
                                     if (hasAudioPermission()) {
                                         localHintMessage = null

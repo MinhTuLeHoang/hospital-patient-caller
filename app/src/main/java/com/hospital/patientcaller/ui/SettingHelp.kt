@@ -146,10 +146,16 @@ object SettingHelpCatalog {
         defaultValue = "\"Xin mời bệnh nhân\""
     )
     val suffixText = SettingHelpInfo(
-        title = "Câu kết thúc (Suffix)",
-        whatIsIt = "Đoạn chữ hệ thống tự đọc sau tên bệnh nhân (ví dụ số phòng).",
-        effectGuide = "Có thể đổi theo tên phòng khám/siêu âm. Để trống nếu không cần đọc thêm.",
-        defaultValue = "\"tới phòng siêu âm\""
+        title = "Từ nối sau tên (Suffix)",
+        whatIsIt = "Đoạn chữ hệ thống đọc ngay sau tên bệnh nhân, trước tên phòng siêu âm (ví dụ \"đến\").",
+        effectGuide = "Kết hợp cùng Tên đọc của phòng đang chọn (vd: \"đến\" + \"phòng siêu âm số 1\"). Có thể để trống nếu muốn tự ghi trọn câu trong mục Phòng.",
+        defaultValue = "\"đến\""
+    )
+    val roomPresets = SettingHelpInfo(
+        title = "Danh sách phòng siêu âm",
+        whatIsIt = "Danh sách các phòng để chuyển nhanh ngay trên Trang chủ bằng nút hình tròn.",
+        effectGuide = "• Label: Chữ ngắn hiển thị trong nút tròn (vd: 1, 2, VIP).\n• Tên đọc (Value): Câu đầy đủ hệ thống sẽ phát ra loa (vd: \"phòng siêu âm số 1\").",
+        defaultValue = "1 -> phòng siêu âm số 1 | 2 -> phòng siêu âm số 2 | VIP -> phòng siêu âm VIP"
     )
     val ttsSpeechRate = SettingHelpInfo(
         title = "Tốc độ đọc TTS (Giọng AI)",

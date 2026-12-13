@@ -21,6 +21,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.stateIn
+import org.json.JSONArray
+import org.json.JSONObject
 
 private val Context.settingsDataStore: DataStore<Preferences> by preferencesDataStore(name = "caller_settings")
 
@@ -31,6 +33,8 @@ class SettingsRepository(private val context: Context) {
     private object Keys {
         val PREFIX_TEXT = stringPreferencesKey("prefix_text")
         val SUFFIX_TEXT = stringPreferencesKey("suffix_text")
+        val ROOM_PRESETS_JSON = stringPreferencesKey("room_presets_json")
+        val SELECTED_ROOM_INDEX = intPreferencesKey("selected_room_index")
         val TTS_SPEECH_RATE = floatPreferencesKey("tts_speech_rate")
         val TTS_PITCH = floatPreferencesKey("tts_pitch")
         val RECORDED_VOICE_SPEED = floatPreferencesKey("recorded_voice_speed")
@@ -71,9 +75,20 @@ class SettingsRepository(private val context: Context) {
 
     val settingsFlow: StateFlow<AppSettings> = context.settingsDataStore.data
         .map { prefs ->
+            val rawRoomsJson = prefs[Keys.ROOM_PRESETS_JSON]
+            val rooms = decodeRooms(rawRoomsJson) ?: defaults.roomPresets
+            val savedSuffix = prefs[Keys.SUFFIX_TEXT]
+            val resolvedSuffix = when {
+                savedSuffix == null -> defaults.suffixText
+                rawRoomsJson == null && savedSuffix == "tới phòng siêu âm" -> defaults.suffixText
+                else -> savedSuffix
+            }
             AppSettings(
                 prefixText = prefs[Keys.PREFIX_TEXT] ?: defaults.prefixText,
-                suffixText = prefs[Keys.SUFFIX_TEXT] ?: defaults.suffixText,
+                suffixText = resolvedSuffix,
+                roomPresets = rooms,
+                selectedRoomIndex = (prefs[Keys.SELECTED_ROOM_INDEX] ?: defaults.selectedRoomIndex)
+                    .coerceIn(0, (rooms.size - 1).coerceAtLeast(0)),
                 ttsSpeechRate = prefs[Keys.TTS_SPEECH_RATE] ?: defaults.ttsSpeechRate,
                 ttsPitch = prefs[Keys.TTS_PITCH] ?: defaults.ttsPitch,
                 recordedVoiceSpeed = prefs[Keys.RECORDED_VOICE_SPEED] ?: defaults.recordedVoiceSpeed,
@@ -133,8 +148,14 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun saveSettings(settings: AppSettings) {
         context.settingsDataStore.edit { prefs ->
+            val sanitizedRooms = settings.roomPresets
+                .map { RoomPreset(it.label.trim(), it.value.trim()) }
+                .filter { it.label.isNotEmpty() || it.value.isNotEmpty() }
+                .ifEmpty { DefaultRoomPresets }
             prefs[Keys.PREFIX_TEXT] = settings.prefixText
             prefs[Keys.SUFFIX_TEXT] = settings.suffixText
+            prefs[Keys.ROOM_PRESETS_JSON] = encodeRooms(sanitizedRooms)
+            prefs[Keys.SELECTED_ROOM_INDEX] = settings.selectedRoomIndex.coerceIn(0, sanitizedRooms.lastIndex)
             prefs[Keys.TTS_SPEECH_RATE] = settings.ttsSpeechRate.coerceIn(0.5f, 2.0f)
             prefs[Keys.TTS_PITCH] = settings.ttsPitch.coerceIn(0.5f, 1.5f)
             prefs[Keys.RECORDED_VOICE_SPEED] = settings.recordedVoiceSpeed.coerceIn(0.75f, 1.5f)
@@ -172,5 +193,33 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun resetToDefaults() {
         saveSettings(AppSettings())
+    }
+
+    private fun encodeRooms(rooms: List<RoomPreset>): String {
+        val arr = JSONArray()
+        rooms.forEach { r ->
+            arr.put(JSONObject().apply {
+                put("label", r.label)
+                put("value", r.value)
+            })
+        }
+        return arr.toString()
+    }
+
+    private fun decodeRooms(raw: String?): List<RoomPreset>? {
+        if (raw.isNullOrBlank()) return null
+        return runCatching {
+            val arr = JSONArray(raw)
+            val list = mutableListOf<RoomPreset>()
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val label = obj.optString("label", "").trim()
+                val value = obj.optString("value", "").trim()
+                if (label.isNotEmpty() || value.isNotEmpty()) {
+                    list += RoomPreset(label = label.ifEmpty { value }, value = value.ifEmpty { label })
+                }
+            }
+            list.ifEmpty { null }
+        }.getOrNull()
     }
 }
