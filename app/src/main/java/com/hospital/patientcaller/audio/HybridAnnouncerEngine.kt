@@ -88,6 +88,7 @@ class HybridAnnouncerEngine(
     // Pre-allocated buffers (Zero-Allocation trong quá trình ghi/xử lý/phát)
     private val maxRecordSamples = PcmAudioProcessor.SAMPLE_RATE * 15 // Tối đa 15 giây tên bệnh nhân
     private val recordBuffer = ShortArray(maxRecordSamples)
+    private val rawCaptureBuffer = ShortArray(maxRecordSamples)
     private var recordedSampleCount = 0
 
     private val maxTtsSamples = PcmAudioProcessor.SAMPLE_RATE * 10 // Tối đa 10 giây cho mỗi đoạn TTS
@@ -332,6 +333,13 @@ class HybridAnnouncerEngine(
                                 )
                             }
 
+                            System.arraycopy(
+                                recordBuffer,
+                                recordedSampleCount,
+                                rawCaptureBuffer,
+                                recordedSampleCount,
+                                writtenSamples
+                            )
                             noiseFilterProcessor.processInPlace(
                                 buffer = recordBuffer,
                                 offset = recordedSampleCount,
@@ -396,6 +404,17 @@ class HybridAnnouncerEngine(
             runCatching { rec?.release() }
         }
         return null
+    }
+
+    fun cancelRecording() {
+        if (!_isRecordingName.value && recordJob?.isActive != true) return
+        _isRecordingName.value = false
+        keepCapturingAudio = false
+        runCatching { activeRecord?.stop() }
+        recordJob?.cancel()
+        recordedSampleCount = 0
+        _micRmsNormalized.value = 0f
+        emitStatus("Đã hủy lượt thu.")
     }
 
     fun stopRecordingAndAnnounce() {
@@ -473,6 +492,14 @@ class HybridAnnouncerEngine(
             )
 
             val callId = historyRepository.generateCallId()
+            val rawWavFile = historyRepository.createNewRawWavFile(callId)
+            PcmAudioProcessor.writeWavFile(
+                file = rawWavFile,
+                pcm = rawCaptureBuffer,
+                offset = 0,
+                length = totalRecorded,
+                sampleRate = PcmAudioProcessor.SAMPLE_RATE
+            )
             val wavFile = historyRepository.createNewWavFile(callId)
             PcmAudioProcessor.writeWavFile(
                 file = wavFile,

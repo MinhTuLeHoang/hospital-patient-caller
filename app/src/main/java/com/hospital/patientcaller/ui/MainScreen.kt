@@ -1,6 +1,7 @@
 package com.hospital.patientcaller.ui
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -10,6 +11,8 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -28,6 +31,7 @@ import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -77,6 +81,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -84,8 +89,17 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInWindow
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.buildAnnotatedString
@@ -94,6 +108,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import com.hospital.patientcaller.audio.BluetoothAudioDevice
 import com.hospital.patientcaller.audio.HybridAnnouncerEngine.PendingAnnouncementPreview
 import com.hospital.patientcaller.data.AppSettings
@@ -131,13 +147,15 @@ fun MainScreen(
     onCycleRoom: () -> Unit,
     onStartRecordName: () -> Unit,
     onStopRecordName: () -> Unit,
+    onCancelRecordName: () -> Unit,
     onStartLiveIntercom: () -> Unit,
     onStopLiveIntercom: () -> Unit,
     onStopPlayback: () -> Unit,
     onReplayCall: (PatientCallRecord) -> Unit,
     onUpdateCallStatus: (String, CallStatus) -> Unit,
     onDeleteRecord: (PatientCallRecord) -> Unit,
-    onClearAllHistory: () -> Unit
+    onClearAllHistory: () -> Unit,
+    onExportDebug: (PatientCallRecord) -> Unit
 ) {
     val palette = LocalAppPalette.current
     val isMicActive = isRecordingName || isLiveIntercomActive
@@ -374,7 +392,8 @@ fun MainScreen(
                                     isCurrentlyPlaying = isPlaying,
                                     isQueued = queuedIds.contains(record.id),
                                     onReplay = { onReplayCall(record) },
-                                    onStatusChange = { status -> onUpdateCallStatus(record.id, status) }
+                                    onStatusChange = { status -> onUpdateCallStatus(record.id, status) },
+                                    onExportDebug = { onExportDebug(record) }
                                 )
                             }
                         }
@@ -395,6 +414,7 @@ fun MainScreen(
                     isPlayingAnnouncement = isPlayingAnnouncement,
                     onStartRecordName = onStartRecordName,
                     onStopRecordName = onStopRecordName,
+                    onCancelRecordName = onCancelRecordName,
                     onStartLiveIntercom = onStartLiveIntercom,
                     onStopLiveIntercom = onStopLiveIntercom,
                     onStopPlayback = onStopPlayback
@@ -988,81 +1008,203 @@ private fun ThumbZoneControls(
     isPlayingAnnouncement: Boolean,
     onStartRecordName: () -> Unit,
     onStopRecordName: () -> Unit,
+    onCancelRecordName: () -> Unit,
     onStartLiveIntercom: () -> Unit,
     onStopLiveIntercom: () -> Unit,
     onStopPlayback: () -> Unit
 ) {
     val palette = LocalAppPalette.current
+    val haptic = LocalHapticFeedback.current
+    val density = LocalDensity.current
+    val hitSlopPx = with(density) { 18.dp.toPx() }
+
     val currentIsRecording by rememberUpdatedState(isRecordingName)
     val currentStartRecord by rememberUpdatedState(onStartRecordName)
     val currentStopRecord by rememberUpdatedState(onStopRecordName)
+    val currentCancelRecord by rememberUpdatedState(onCancelRecordName)
 
     val currentIsLive by rememberUpdatedState(isLiveIntercomActive)
     val currentStartLive by rememberUpdatedState(onStartLiveIntercom)
     val currentStopLive by rememberUpdatedState(onStopLiveIntercom)
 
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // Nút chính lớn: Đọc tên bệnh nhân
-        val recordBgColor by animateColorAsState(
-            targetValue = if (isRecordingName) palette.micActive else palette.primary,
-            label = "recordBg"
-        )
-        val recordScale by animateFloatAsState(
-            targetValue = if (isRecordingName) 0.985f else 1.0f,
-            label = "recordScale"
-        )
+    var isHoveringCancel by remember { mutableStateOf(false) }
+    var buttonPosInWindow by remember { mutableStateOf(Offset.Zero) }
+    var trashBoundsInWindow by remember { mutableStateOf<Rect?>(null) }
 
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(86.dp)
-                .scale(recordScale)
-                .clip(RoundedCornerShape(20.dp))
-                .background(recordBgColor)
-                .pointerInput(triggerMode) {
-                    awaitEachGesture {
-                        awaitFirstDown(requireUnconsumed = false)
-                        if (triggerMode == MicTriggerMode.HOLD_TO_TALK) {
-                            currentStartRecord()
-                            waitForUpOrCancellation()
-                            currentStopRecord()
-                        } else {
-                            val up = waitForUpOrCancellation()
-                            if (up != null) {
-                                if (currentIsRecording) currentStopRecord() else currentStartRecord()
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        // Nút chính lớn: Đọc tên bệnh nhân + Vùng thùng rác nổi phía trên (kiểu Liên Quân)
+        Box(modifier = Modifier.fillMaxWidth()) {
+            val recordBgColor by animateColorAsState(
+                targetValue = when {
+                    isRecordingName && isHoveringCancel -> palette.inkSecondary
+                    isRecordingName -> palette.micActive
+                    else -> palette.primary
+                },
+                label = "recordBg"
+            )
+            val recordScale by animateFloatAsState(
+                targetValue = if (isRecordingName) 0.985f else 1.0f,
+                label = "recordScale"
+            )
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(86.dp)
+                    .scale(recordScale)
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(recordBgColor)
+                    .onGloballyPositioned { coords ->
+                        buttonPosInWindow = coords.positionInWindow()
+                    }
+                    .pointerInput(triggerMode) {
+                        awaitEachGesture {
+                            val down = awaitFirstDown(requireUnconsumed = false)
+                            if (triggerMode == MicTriggerMode.HOLD_TO_TALK) {
+                                isHoveringCancel = false
+                                currentStartRecord()
+                                var cancelled = false
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                    val pointerWin = buttonPosInWindow + change.position
+                                    val bounds = trashBoundsInWindow
+                                    val hovering = bounds != null &&
+                                        pointerWin.x >= bounds.left - hitSlopPx &&
+                                        pointerWin.x <= bounds.right + hitSlopPx &&
+                                        pointerWin.y >= bounds.top - hitSlopPx &&
+                                        pointerWin.y <= bounds.bottom + hitSlopPx
+                                    if (hovering != isHoveringCancel) {
+                                        isHoveringCancel = hovering
+                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    }
+                                    if (!change.pressed) {
+                                        if (isHoveringCancel) {
+                                            cancelled = true
+                                        }
+                                        break
+                                    }
+                                }
+                                isHoveringCancel = false
+                                if (cancelled) {
+                                    currentCancelRecord()
+                                } else {
+                                    currentStopRecord()
+                                }
+                            } else {
+                                val up = waitForUpOrCancellation()
+                                if (up != null) {
+                                    if (currentIsRecording) currentStopRecord() else currentStartRecord()
+                                }
                             }
                         }
-                    }
-                },
-            contentAlignment = Alignment.Center
-        ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.padding(horizontal = 18.dp)
+                    },
+                contentAlignment = Alignment.Center
             ) {
-                Icon(
-                    imageVector = Icons.Default.RecordVoiceOver,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier.size(32.dp)
-                )
-                Column {
-                    Text(
-                        text = if (isRecordingName) "Đang nghe tên bệnh nhân..." else "Đọc tên bệnh nhân",
-                        color = Color.White,
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = if (triggerMode == MicTriggerMode.HOLD_TO_TALK) {
-                            if (isRecordingName) "Buông tay để ghép câu & phát loa" else "Nhấn giữ để đọc tên, buông để phát"
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier.padding(horizontal = 18.dp)
+                ) {
+                    Icon(
+                        imageVector = if (isRecordingName && isHoveringCancel) {
+                            Icons.Default.DeleteOutline
                         } else {
-                            if (isRecordingName) "Chạm lần nữa để dừng & phát" else "Chạm để bắt đầu đọc tên"
+                            Icons.Default.RecordVoiceOver
                         },
-                        color = Color.White.copy(alpha = 0.88f),
-                        fontSize = 12.sp
+                        contentDescription = null,
+                        tint = Color.White,
+                        modifier = Modifier.size(32.dp)
                     )
+                    Column {
+                        Text(
+                            text = when {
+                                isRecordingName && isHoveringCancel -> "Thả tay để hủy"
+                                isRecordingName -> "Đang nghe tên bệnh nhân..."
+                                else -> "Đọc tên bệnh nhân"
+                            },
+                            color = Color.White,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = if (triggerMode == MicTriggerMode.HOLD_TO_TALK) {
+                                when {
+                                    isRecordingName && isHoveringCancel -> "Lượt thu này sẽ bị bỏ qua"
+                                    isRecordingName -> "Buông để phát • Kéo lên thùng rác để hủy"
+                                    else -> "Nhấn giữ để đọc tên, buông để phát"
+                                }
+                            } else {
+                                if (isRecordingName) "Chạm lần nữa để dừng & phát" else "Chạm để bắt đầu đọc tên"
+                            },
+                            color = Color.White.copy(alpha = 0.88f),
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+
+            // Vùng thùng rác nổi phía trên nút thu (kéo ngón tay vào để hủy chiêu)
+            androidx.compose.animation.AnimatedVisibility(
+                visible = isRecordingName,
+                enter = fadeIn() + scaleIn(initialScale = 0.85f),
+                exit = fadeOut() + scaleOut(targetScale = 0.85f),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .offset(y = (-64).dp)
+                    .zIndex(10f)
+            ) {
+                val trashScale by animateFloatAsState(
+                    targetValue = if (isHoveringCancel) 1.08f else 1.0f,
+                    label = "trashCancelScale"
+                )
+                val trashBg by animateColorAsState(
+                    targetValue = if (isHoveringCancel) palette.micActive else palette.errorBg,
+                    label = "trashCancelBg"
+                )
+                val trashContentColor by animateColorAsState(
+                    targetValue = if (isHoveringCancel) Color.White else palette.errorText,
+                    label = "trashCancelContent"
+                )
+                Surface(
+                    color = trashBg,
+                    shape = CircleShape,
+                    shadowElevation = 6.dp,
+                    border = BorderStroke(
+                        width = if (isHoveringCancel) 2.dp else 1.dp,
+                        color = if (isHoveringCancel) Color.White else palette.micActive.copy(alpha = 0.5f)
+                    ),
+                    modifier = Modifier
+                        .scale(trashScale)
+                        .onGloballyPositioned { coords ->
+                            trashBoundsInWindow = coords.boundsInWindow()
+                        }
+                        .then(
+                            if (triggerMode == MicTriggerMode.TAP_TO_TOGGLE) {
+                                Modifier.clickable { currentCancelRecord() }
+                            } else {
+                                Modifier
+                            }
+                        )
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = "Hủy thu",
+                            tint = trashContentColor,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = if (isHoveringCancel) "Thả tay để hủy" else if (triggerMode == MicTriggerMode.HOLD_TO_TALK) "Kéo vào đây để hủy" else "Chạm để hủy",
+                            color = trashContentColor,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp
+                        )
+                    }
                 }
             }
         }
@@ -1229,15 +1371,48 @@ private fun PatientHistoryCard(
     isCurrentlyPlaying: Boolean,
     isQueued: Boolean,
     onReplay: () -> Unit,
-    onStatusChange: (CallStatus) -> Unit
+    onStatusChange: (CallStatus) -> Unit,
+    onExportDebug: () -> Unit
 ) {
     val palette = LocalAppPalette.current
     val timeFormat = remember { SimpleDateFormat("HH:mm:ss", Locale.getDefault()) }
     val timeText = remember(record.timestampMs) { timeFormat.format(Date(record.timestampMs)) }
     val isEntered = record.status == CallStatus.ENTERED
+    val scope = rememberCoroutineScope()
+    val haptic = LocalHapticFeedback.current
+    val currentOnExportDebug by rememberUpdatedState(onExportDebug)
 
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .pointerInput(record.id) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    var cancelled = false
+                    val holdJob = scope.launch {
+                        delay(5000L)
+                        if (!cancelled) {
+                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                            currentOnExportDebug()
+                        }
+                    }
+                    val touchSlop = viewConfiguration.touchSlop
+                    while (true) {
+                        val event = awaitPointerEvent()
+                        val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                        if (!change.pressed) {
+                            cancelled = true
+                            holdJob.cancel()
+                            break
+                        }
+                        if (!cancelled && (change.position - down.position).getDistance() > touchSlop) {
+                            // Di chuyển ngón tay -> hủy luôn lần giữ này, buộc nhấc tay lên mới tính lại
+                            cancelled = true
+                            holdJob.cancel()
+                        }
+                    }
+                }
+            },
         colors = CardDefaults.cardColors(
             containerColor = when {
                 isCurrentlyPlaying -> palette.speakerActiveBg

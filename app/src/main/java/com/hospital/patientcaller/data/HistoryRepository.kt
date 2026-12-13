@@ -61,6 +61,19 @@ class HistoryRepository(private val context: Context) {
 
     fun createNewWavFile(callId: String): File = File(historyDir, "call_$callId.wav")
 
+    fun createNewRawWavFile(callId: String): File = File(historyDir, "call_${callId}_raw.wav")
+
+    fun rawWavFileFor(outputWavPath: String): File {
+        val outFile = File(outputWavPath)
+        val rawName = outFile.nameWithoutExtension + "_raw.wav"
+        return File(outFile.parentFile ?: historyDir, rawName)
+    }
+
+    private fun deleteRecordFiles(wavFilePath: String) {
+        runCatching { File(wavFilePath).delete() }
+        runCatching { rawWavFileFor(wavFilePath).delete() }
+    }
+
     fun generateCallId(): String = UUID.randomUUID().toString().take(8)
 
     suspend fun addCallRecord(
@@ -84,7 +97,7 @@ class HistoryRepository(private val context: Context) {
             val combined = listOf(record) + _history.value
             val trimmed = combined.take(maxHistoryCount)
             val dropped = combined.drop(maxHistoryCount)
-            dropped.forEach { old -> runCatching { File(old.wavFilePath).delete() } }
+            dropped.forEach { old -> deleteRecordFiles(old.wavFilePath) }
 
             val sorted = sortRecords(trimmed)
             _history.value = sorted
@@ -143,7 +156,7 @@ class HistoryRepository(private val context: Context) {
             if (current.size <= maxHistoryCount) return@withLock
             val kept = current.take(maxHistoryCount)
             val dropped = current.drop(maxHistoryCount)
-            dropped.forEach { old -> runCatching { File(old.wavFilePath).delete() } }
+            dropped.forEach { old -> deleteRecordFiles(old.wavFilePath) }
             _history.value = kept
             persistToDisk(kept)
         }
@@ -153,7 +166,7 @@ class HistoryRepository(private val context: Context) {
         mutex.withLock {
             val target = _history.value.firstOrNull { it.id == id }
             if (target != null) {
-                runCatching { File(target.wavFilePath).delete() }
+                deleteRecordFiles(target.wavFilePath)
             }
             val updated = _history.value.filterNot { it.id == id }
             _history.value = updated
@@ -163,7 +176,7 @@ class HistoryRepository(private val context: Context) {
 
     suspend fun clearAll() = withContext(Dispatchers.IO) {
         mutex.withLock {
-            _history.value.forEach { item -> runCatching { File(item.wavFilePath).delete() } }
+            _history.value.forEach { item -> deleteRecordFiles(item.wavFilePath) }
             _history.value = emptyList()
             persistToDisk(emptyList())
         }
