@@ -12,8 +12,8 @@ android {
         applicationId = "com.hospital.patientcaller"
         minSdk = 28
         targetSdk = 35
-        versionCode = 11
-        versionName = "1.3.3"
+        versionCode = 12
+        versionName = "1.4.0"
     }
 
     signingConfigs {
@@ -72,4 +72,5 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
 
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.json:json:20240303")
 }

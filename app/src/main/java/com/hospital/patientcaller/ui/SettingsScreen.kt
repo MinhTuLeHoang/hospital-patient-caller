@@ -19,9 +19,15 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.ContentPaste
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -32,18 +38,24 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,16 +63,20 @@ import com.hospital.patientcaller.audio.BluetoothAudioDevice
 import com.hospital.patientcaller.data.AppSettings
 import com.hospital.patientcaller.data.MicTriggerMode
 import com.hospital.patientcaller.data.NoiseReductionLevel
+import com.hospital.patientcaller.data.SettingsJsonSerializer
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen(
     initialSettings: AppSettings,
+    appVersionName: String,
     bluetoothDevices: List<BluetoothAudioDevice>,
     logCount: Int,
     onRefreshBluetooth: () -> Unit,
     onOpenLogs: () -> Unit,
+    onOpenAudioTest: (AppSettings) -> Unit,
     onSave: (AppSettings) -> Unit,
     onResetDefaults: () -> Unit,
     onBack: () -> Unit
@@ -68,11 +84,16 @@ fun SettingsScreen(
     BackHandler(onBack = onBack)
 
     val palette = LocalAppPalette.current
+    val clipboard = LocalClipboardManager.current
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
     var draft by remember(initialSettings) { mutableStateOf(initialSettings) }
+    var showResetConfirm by remember { mutableStateOf(false) }
 
     ThemedPatternBackground {
         Scaffold(
             containerColor = Color.Transparent,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
             topBar = {
                 TopAppBar(
                     colors = TopAppBarDefaults.topAppBarColors(
@@ -95,10 +116,7 @@ fun SettingsScreen(
                             contentDescription = "Nhật ký chẩn đoán"
                         )
                     }
-                    IconButton(onClick = {
-                        onResetDefaults()
-                        draft = AppSettings()
-                    }) {
+                    IconButton(onClick = { showResetConfirm = true }) {
                         Icon(
                             imageVector = Icons.Default.Refresh,
                             contentDescription = "Khôi phục mặc định"
@@ -116,26 +134,55 @@ fun SettingsScreen(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
+            // 0. Phòng Lab Test Âm Thanh (chỉ truy cập từ Settings)
+            OutlinedButton(
+                onClick = { onOpenAudioTest(draft) },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp),
+                shape = RoundedCornerShape(12.dp),
+                border = BorderStroke(1.dp, palette.primary)
+            ) {
+                Icon(
+                    imageVector = Icons.Default.GraphicEq,
+                    contentDescription = null,
+                    tint = palette.primary
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "Mở Phòng thử & Tinh chỉnh âm thanh",
+                    fontWeight = FontWeight.Bold,
+                    color = palette.primary
+                )
+            }
+
             // 1. Câu gọi & Lặp lại
             SettingsCard(title = "1. Câu gọi & Lặp lại") {
+                SettingLabelWithHelp(
+                    text = "Câu mở đầu (Prefix)",
+                    help = SettingHelpCatalog.prefixText
+                )
                 OutlinedTextField(
                     value = draft.prefixText,
                     onValueChange = { draft = draft.copy(prefixText = it) },
-                    label = { Text("Câu mở đầu (Prefix)") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
 
+                SettingLabelWithHelp(
+                    text = "Câu kết thúc (Suffix)",
+                    help = SettingHelpCatalog.suffixText
+                )
                 OutlinedTextField(
                     value = draft.suffixText,
                     onValueChange = { draft = draft.copy(suffixText = it) },
-                    label = { Text("Câu kết thúc (Suffix)") },
                     modifier = Modifier.fillMaxWidth(),
                     singleLine = true
                 )
 
                 FloatSliderSetting(
                     title = "Tốc độ đọc TTS (Giọng AI)",
+                    help = SettingHelpCatalog.ttsSpeechRate,
                     valueText = String.format("%.2fx", draft.ttsSpeechRate),
                     value = draft.ttsSpeechRate,
                     valueRange = 0.5f..2.0f,
@@ -144,6 +191,7 @@ fun SettingsScreen(
 
                 FloatSliderSetting(
                     title = "Tốc độ giọng thu âm (Giữ nguyên cao độ)",
+                    help = SettingHelpCatalog.recordedVoiceSpeed,
                     valueText = String.format("%.2fx", draft.recordedVoiceSpeed),
                     value = draft.recordedVoiceSpeed,
                     valueRange = 0.75f..1.5f,
@@ -152,6 +200,7 @@ fun SettingsScreen(
 
                 FloatSliderSetting(
                     title = "Cao độ giọng TTS (Pitch)",
+                    help = SettingHelpCatalog.ttsPitch,
                     valueText = String.format("%.2f", draft.ttsPitch),
                     value = draft.ttsPitch,
                     valueRange = 0.5f..1.5f,
@@ -160,6 +209,7 @@ fun SettingsScreen(
 
                 IntSliderSetting(
                     title = "Số lần lặp lại",
+                    help = SettingHelpCatalog.repeatCount,
                     valueText = "${draft.repeatCount} lần",
                     value = draft.repeatCount,
                     valueRange = 1..5,
@@ -168,6 +218,7 @@ fun SettingsScreen(
 
                 LongSliderSetting(
                     title = "Khoảng nghỉ giữa các lần lặp",
+                    help = SettingHelpCatalog.repeatIntervalMs,
                     valueText = "${draft.repeatIntervalMs} ms",
                     value = draft.repeatIntervalMs,
                     valueRange = 500L..5000L,
@@ -177,6 +228,7 @@ fun SettingsScreen(
 
                 LongSliderSetting(
                     title = "Khoảng nghỉ ghép nối (Padding)",
+                    help = SettingHelpCatalog.splicePaddingMs,
                     valueText = "${draft.splicePaddingMs} ms",
                     value = draft.splicePaddingMs,
                     valueRange = 0L..500L,
@@ -186,6 +238,7 @@ fun SettingsScreen(
 
                 LongSliderSetting(
                     title = "Khoảng im lặng mở đầu Bluetooth (Lead-in)",
+                    help = SettingHelpCatalog.leadInSilenceMs,
                     valueText = "${draft.leadInSilenceMs} ms",
                     value = draft.leadInSilenceMs,
                     valueRange = 0L..1000L,
@@ -195,6 +248,7 @@ fun SettingsScreen(
 
                 LongSliderSetting(
                     title = "Thu thêm đuôi sau khi buông tay (Tail)",
+                    help = SettingHelpCatalog.tailCaptureMs,
                     valueText = "${draft.tailCaptureMs} ms",
                     value = draft.tailCaptureMs,
                     valueRange = 0L..800L,
@@ -244,37 +298,45 @@ fun SettingsScreen(
 
                 SwitchSetting(
                     title = "Khử nhiễu phần cứng (NoiseSuppressor)",
+                    help = SettingHelpCatalog.hardwareNs,
                     checked = draft.enableHardwareNoiseSuppressor,
                     onCheckedChange = { draft = draft.copy(enableHardwareNoiseSuppressor = it) }
                 )
 
                 SwitchSetting(
                     title = "Khử tiếng vọng (Echo Canceler)",
+                    help = SettingHelpCatalog.echoCanceler,
                     checked = draft.enableEchoCanceler,
                     onCheckedChange = { draft = draft.copy(enableEchoCanceler = it) }
                 )
 
                 SwitchSetting(
                     title = "Nhận diện tên bệnh nhân (Speech-to-Text)",
+                    help = SettingHelpCatalog.speechToText,
                     checked = draft.enableSpeechToText,
                     onCheckedChange = { draft = draft.copy(enableSpeechToText = it) }
                 )
 
                 SwitchSetting(
                     title = "Đọc toàn bộ bằng AI khi STT nhận diện được",
+                    help = SettingHelpCatalog.aiFullRead,
                     checked = draft.enableAiFullRead,
                     onCheckedChange = { draft = draft.copy(enableAiFullRead = it) }
                 )
 
                 IntSliderSetting(
                     title = "Thời gian chờ duyệt AI (0 = đọc ngay)",
+                    help = SettingHelpCatalog.sttAutoApprove,
                     valueText = if (draft.sttAutoApproveSeconds == 0) "Đọc ngay" else "${draft.sttAutoApproveSeconds} giây",
                     value = draft.sttAutoApproveSeconds,
                     valueRange = 0..10,
                     onValueChange = { draft = draft.copy(sttAutoApproveSeconds = it) }
                 )
 
-                Text("Mức độ khử nhiễu phần mềm (HPF + Noise Gate)", fontWeight = FontWeight.Medium)
+                SettingLabelWithHelp(
+                    text = "Mức độ khử nhiễu phần mềm (HPF + Noise Gate)",
+                    help = SettingHelpCatalog.noiseReductionLevel
+                )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     NoiseReductionLevel.entries.forEach { level ->
                         FilterChip(
@@ -287,6 +349,7 @@ fun SettingsScreen(
 
                 FloatSliderSetting(
                     title = "Hệ số kích âm Micro (Gain)",
+                    help = SettingHelpCatalog.micGain,
                     valueText = String.format("%.1fx", draft.micGainFactor),
                     value = draft.micGainFactor,
                     valueRange = 1.0f..6.0f,
@@ -295,12 +358,14 @@ fun SettingsScreen(
 
                 SwitchSetting(
                     title = "Cân bằng âm lượng giọng nói (Chuẩn hóa RMS)",
+                    help = SettingHelpCatalog.voiceNormalization,
                     checked = draft.enableVoiceNormalization,
                     onCheckedChange = { draft = draft.copy(enableVoiceNormalization = it) }
                 )
 
                 FloatSliderSetting(
                     title = "Mức cân bằng âm lượng (Target RMS)",
+                    help = SettingHelpCatalog.targetRmsDb,
                     valueText = "${draft.targetRmsDb.roundToInt()} dBFS",
                     value = draft.targetRmsDb,
                     valueRange = -25f..-6f,
@@ -309,6 +374,7 @@ fun SettingsScreen(
 
                 FloatSliderSetting(
                     title = "Trần chặn Limiter (Ceiling)",
+                    help = SettingHelpCatalog.limiterCeilingDb,
                     valueText = "${draft.limiterCeilingDb.roundToInt()} dBFS",
                     value = draft.limiterCeilingDb,
                     valueRange = -15f..0f,
@@ -317,6 +383,7 @@ fun SettingsScreen(
 
                 FloatSliderSetting(
                     title = "Limiter Attack",
+                    help = SettingHelpCatalog.limiterAttackMs,
                     valueText = "${draft.limiterAttackMs.roundToInt()} ms",
                     value = draft.limiterAttackMs,
                     valueRange = 1f..50f,
@@ -325,6 +392,7 @@ fun SettingsScreen(
 
                 FloatSliderSetting(
                     title = "Limiter Release",
+                    help = SettingHelpCatalog.limiterReleaseMs,
                     valueText = "${draft.limiterReleaseMs.roundToInt()} ms",
                     value = draft.limiterReleaseMs,
                     valueRange = 10f..500f,
@@ -333,6 +401,7 @@ fun SettingsScreen(
 
                 FloatSliderSetting(
                     title = "Ngưỡng cắt khoảng lặng (Silence Trim)",
+                    help = SettingHelpCatalog.silenceTrimDb,
                     valueText = "${draft.silenceTrimThresholdDb.roundToInt()} dBFS",
                     value = draft.silenceTrimThresholdDb,
                     valueRange = -60f..-20f,
@@ -344,6 +413,7 @@ fun SettingsScreen(
             SettingsCard(title = "3. Giao diện & Giữ nền") {
                 IntSliderSetting(
                     title = "Số bệnh nhân lưu lịch sử tối đa",
+                    help = SettingHelpCatalog.maxHistoryCount,
                     valueText = "${draft.maxHistoryCount}",
                     value = draft.maxHistoryCount,
                     valueRange = 3..50,
@@ -356,7 +426,10 @@ fun SettingsScreen(
                     onSelect = { draft = draft.copy(appTheme = it) }
                 )
 
-                Text("Chế độ bấm nút Micro", fontWeight = FontWeight.Medium, color = palette.inkPrimary)
+                SettingLabelWithHelp(
+                    text = "Chế độ bấm nút Micro",
+                    help = SettingHelpCatalog.micTriggerMode
+                )
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     MicTriggerMode.entries.forEach { mode ->
                         FilterChip(
@@ -369,18 +442,21 @@ fun SettingsScreen(
 
                 SwitchSetting(
                     title = "Giữ nền (chạy ngầm ổn định khi tắt màn hình)",
+                    help = SettingHelpCatalog.keepBackgroundService,
                     checked = draft.keepBackgroundService,
                     onCheckedChange = { draft = draft.copy(keepBackgroundService = it) }
                 )
 
                 SwitchSetting(
                     title = "Giữ màn hình luôn sáng (Keep-Screen-On)",
+                    help = SettingHelpCatalog.keepScreenOn,
                     checked = draft.keepScreenOn,
                     onCheckedChange = { draft = draft.copy(keepScreenOn = it) }
                 )
 
                 IntSliderSetting(
                     title = "Tự giảm sáng khi rảnh (0 = tắt)",
+                    help = SettingHelpCatalog.dimAfterIdle,
                     valueText = if (draft.dimAfterIdleSeconds == 0) "Tắt" else "${draft.dimAfterIdleSeconds} giây",
                     value = draft.dimAfterIdleSeconds,
                     valueRange = 0..300,
@@ -389,6 +465,7 @@ fun SettingsScreen(
 
                 FloatSliderSetting(
                     title = "Độ sáng khi treo chờ",
+                    help = SettingHelpCatalog.dimBrightness,
                     valueText = "${(draft.dimBrightnessLevel * 100).roundToInt()}%",
                     value = draft.dimBrightnessLevel,
                     valueRange = 0.01f..0.5f,
@@ -397,6 +474,7 @@ fun SettingsScreen(
 
                 IntSliderSetting(
                     title = "Thời gian hiện thông báo lỗi/trạng thái",
+                    help = SettingHelpCatalog.statusDuration,
                     valueText = "${draft.statusMessageDurationSeconds} giây",
                     value = draft.statusMessageDurationSeconds,
                     valueRange = 1..15,
@@ -404,17 +482,74 @@ fun SettingsScreen(
                 )
             }
 
-            // 4. Chẩn đoán
-            OutlinedButton(
-                onClick = onOpenLogs,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(48.dp),
-                shape = RoundedCornerShape(12.dp)
-            ) {
-                Icon(imageVector = Icons.Default.BugReport, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Xem nhật ký chẩn đoán ($logCount dòng)")
+            // 4. Quản lý cấu hình (Export / Import / Reset) & Chẩn đoán
+            SettingsCard(title = "4. Sao lưu cấu hình & Chẩn đoán") {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            val json = SettingsJsonSerializer.toJson(draft, appVersionName)
+                            clipboard.setText(AnnotatedString(json))
+                            scope.launch {
+                                snackbarHostState.showSnackbar("Đã sao chép toàn bộ cấu hình (JSON) vào Clipboard")
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Export Config", fontSize = 13.sp)
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            val clipText = clipboard.getText()?.text.orEmpty()
+                            SettingsJsonSerializer.fromJson(clipText)
+                                .onSuccess { imported ->
+                                    draft = imported
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("Đã nạp cấu hình từ Clipboard (bấm Lưu để áp dụng)")
+                                    }
+                                }
+                                .onFailure { err ->
+                                    scope.launch {
+                                        snackbarHostState.showSnackbar("Clipboard không hợp lệ: ${err.message}")
+                                    }
+                                }
+                        },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(10.dp)
+                    ) {
+                        Icon(Icons.Default.ContentPaste, contentDescription = null)
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Import Config", fontSize = 13.sp)
+                    }
+                }
+
+                OutlinedButton(
+                    onClick = { showResetConfirm = true },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = palette.micActive),
+                    border = BorderStroke(1.dp, palette.micActive.copy(alpha = 0.5f))
+                ) {
+                    Icon(Icons.Default.RestartAlt, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Khôi phục toàn bộ về mặc định (Reset to Default)")
+                }
+
+                OutlinedButton(
+                    onClick = onOpenLogs,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(imageVector = Icons.Default.BugReport, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Xem nhật ký chẩn đoán ($logCount dòng)")
+                }
             }
 
             Button(
@@ -435,6 +570,34 @@ fun SettingsScreen(
             Spacer(modifier = Modifier.height(24.dp))
         }
     }
+    }
+
+    if (showResetConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetConfirm = false },
+            containerColor = palette.surface,
+            title = { Text("Khôi phục cấu hình mặc định?", fontWeight = FontWeight.Bold) },
+            text = {
+                Text("Toàn bộ câu gọi, thông số lọc ồn, Gain, Limiter và giao diện sẽ trở về mặc định ban đầu.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showResetConfirm = false
+                    onResetDefaults()
+                    draft = AppSettings()
+                    scope.launch {
+                        snackbarHostState.showSnackbar("Đã khôi phục toàn bộ cấu hình về mặc định")
+                    }
+                }) {
+                    Text("Khôi phục", color = palette.micActive, fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetConfirm = false }) {
+                    Text("Hủy")
+                }
+            }
+        )
     }
 }
 
@@ -470,6 +633,7 @@ private fun SettingsCard(
 @Composable
 private fun SwitchSetting(
     title: String,
+    help: SettingHelpInfo,
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit
 ) {
@@ -478,11 +642,10 @@ private fun SwitchSetting(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        Text(
+        SettingLabelWithHelp(
             text = title,
-            modifier = Modifier.weight(1f),
-            fontSize = 14.sp,
-            color = LocalAppPalette.current.inkPrimary
+            help = help,
+            modifier = Modifier.weight(1f)
         )
         Switch(checked = checked, onCheckedChange = onCheckedChange)
     }
@@ -491,6 +654,7 @@ private fun SwitchSetting(
 @Composable
 private fun FloatSliderSetting(
     title: String,
+    help: SettingHelpInfo,
     valueText: String,
     value: Float,
     valueRange: ClosedFloatingPointRange<Float>,
@@ -499,9 +663,14 @@ private fun FloatSliderSetting(
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(text = title, fontSize = 14.sp, color = LocalAppPalette.current.inkPrimary)
+            SettingLabelWithHelp(
+                text = title,
+                help = help,
+                modifier = Modifier.weight(1f)
+            )
             Text(text = valueText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
         }
         Slider(
@@ -515,6 +684,7 @@ private fun FloatSliderSetting(
 @Composable
 private fun IntSliderSetting(
     title: String,
+    help: SettingHelpInfo,
     valueText: String,
     value: Int,
     valueRange: IntRange,
@@ -523,9 +693,14 @@ private fun IntSliderSetting(
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(text = title, fontSize = 14.sp, color = LocalAppPalette.current.inkPrimary)
+            SettingLabelWithHelp(
+                text = title,
+                help = help,
+                modifier = Modifier.weight(1f)
+            )
             Text(text = valueText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
         }
         Slider(
@@ -539,6 +714,7 @@ private fun IntSliderSetting(
 @Composable
 private fun LongSliderSetting(
     title: String,
+    help: SettingHelpInfo,
     valueText: String,
     value: Long,
     valueRange: LongRange,
@@ -548,9 +724,14 @@ private fun LongSliderSetting(
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Text(text = title, fontSize = 14.sp, color = LocalAppPalette.current.inkPrimary)
+            SettingLabelWithHelp(
+                text = title,
+                help = help,
+                modifier = Modifier.weight(1f)
+            )
             Text(text = valueText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
         }
         Slider(

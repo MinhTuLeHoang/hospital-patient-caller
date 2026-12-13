@@ -21,6 +21,8 @@ import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
 import com.hospital.patientcaller.audio.AudioShiftService
 import com.hospital.patientcaller.data.AppLogger
+import com.hospital.patientcaller.data.CallStatus
+import com.hospital.patientcaller.ui.AudioTestScreen
 import com.hospital.patientcaller.ui.HospitalCallerTheme
 import com.hospital.patientcaller.ui.KeepScreenOnContainer
 import com.hospital.patientcaller.ui.LogScreen
@@ -32,7 +34,8 @@ import kotlinx.coroutines.launch
 private enum class AppScreen {
     MAIN,
     SETTINGS,
-    LOGS
+    LOGS,
+    AUDIO_TEST
 }
 
 class MainActivity : ComponentActivity() {
@@ -158,13 +161,39 @@ class MainActivity : ComponentActivity() {
                         )
                     }
 
+                    AppScreen.AUDIO_TEST -> {
+                        AudioTestScreen(
+                            initialSettings = settings,
+                            audioTestEngine = app.audioTestEngine,
+                            onApplySettings = { updated ->
+                                scope.launch {
+                                    app.settingsRepository.saveSettings(updated)
+                                    app.historyRepository.trimToLimit(updated.maxHistoryCount)
+                                    app.hybridAnnouncerEngine.ensureTemplatesRendered(updated)
+                                }
+                            },
+                            onBack = { currentScreen = AppScreen.SETTINGS }
+                        )
+                    }
+
                     AppScreen.SETTINGS -> {
                         SettingsScreen(
                             initialSettings = settings,
+                            appVersionName = appVersionName,
                             bluetoothDevices = btDevices,
                             logCount = logs.size,
                             onRefreshBluetooth = { app.bluetoothRouter.refreshDevices() },
                             onOpenLogs = { currentScreen = AppScreen.LOGS },
+                            onOpenAudioTest = { draftSettings ->
+                                if (hasAudioPermission()) {
+                                    app.liveIntercomEngine.stopLive()
+                                    app.hybridAnnouncerEngine.stopPlayback()
+                                    scope.launch {
+                                        app.settingsRepository.saveSettings(draftSettings)
+                                    }
+                                    currentScreen = AppScreen.AUDIO_TEST
+                                }
+                            },
                             onSave = { updated ->
                                 scope.launch {
                                     app.settingsRepository.saveSettings(updated)
@@ -255,16 +284,21 @@ class MainActivity : ComponentActivity() {
                                     app.hybridAnnouncerEngine.replayCall(record)
                                 },
                                 onUpdateCallStatus = { id, status ->
+                                    if (status == CallStatus.ENTERED) {
+                                        app.hybridAnnouncerEngine.cancelRecordPlayback(id)
+                                    }
                                     scope.launch {
                                         app.historyRepository.updateStatus(id, status)
                                     }
                                 },
                                 onDeleteRecord = { record ->
+                                    app.hybridAnnouncerEngine.cancelRecordPlayback(record.id)
                                     scope.launch {
                                         app.historyRepository.deleteRecord(record.id)
                                     }
                                 },
                                 onClearAllHistory = {
+                                    app.hybridAnnouncerEngine.stopPlayback()
                                     scope.launch {
                                         app.historyRepository.clearAll()
                                     }
