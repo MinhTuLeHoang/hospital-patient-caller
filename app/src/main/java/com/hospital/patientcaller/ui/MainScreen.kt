@@ -286,41 +286,41 @@ fun MainScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(
-                        text = "Lịch sử gọi gần nhất",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp,
-                        color = palette.inkPrimary
-                    )
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Surface(
-                            color = palette.subtle,
-                            shape = RoundedCornerShape(12.dp)
-                        ) {
-                            Text(
-                                text = "${history.size}/${settings.maxHistoryCount}",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = palette.inkSecondary,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp)
-                            )
-                        }
+                        Text(
+                            text = "Lịch sử gọi gần nhất",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = palette.inkPrimary
+                        )
                         if (history.isNotEmpty()) {
                             IconButton(
                                 onClick = { showClearAllDialog = true },
-                                modifier = Modifier.size(32.dp)
+                                modifier = Modifier.size(28.dp)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.DeleteSweep,
                                     contentDescription = "Xóa toàn bộ lịch sử",
                                     tint = palette.inkMuted,
-                                    modifier = Modifier.size(19.dp)
+                                    modifier = Modifier.size(18.dp)
                                 )
                             }
                         }
+                    }
+                    Surface(
+                        color = palette.subtle,
+                        shape = RoundedCornerShape(12.dp)
+                    ) {
+                        Text(
+                            text = "${history.size}/${settings.maxHistoryCount}",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = palette.inkSecondary,
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp)
+                        )
                     }
                 }
 
@@ -634,39 +634,41 @@ private fun SwipeableHistoryItem(
         enableDismissFromStartToEnd = false,
         enableDismissFromEndToStart = canSwipe,
         backgroundContent = {
-            val isTriggered = dismissState.targetValue == SwipeToDismissBoxValue.EndToStart
-            val bgColor by animateColorAsState(
-                targetValue = if (isTriggered) palette.micActive else palette.errorBg,
-                label = "swipeDeleteBg"
-            )
-            val contentColor by animateColorAsState(
-                targetValue = if (isTriggered) Color.White else palette.errorText,
-                label = "swipeDeleteContent"
-            )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(bgColor)
-                    .padding(horizontal = 20.dp),
-                contentAlignment = Alignment.CenterEnd
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+            if (dismissState.dismissDirection == SwipeToDismissBoxValue.EndToStart) {
+                val isTriggered = dismissState.targetValue == SwipeToDismissBoxValue.EndToStart
+                val bgColor by animateColorAsState(
+                    targetValue = if (isTriggered) palette.micActive else palette.errorBg,
+                    label = "swipeDeleteBg"
+                )
+                val contentColor by animateColorAsState(
+                    targetValue = if (isTriggered) Color.White else palette.errorText,
+                    label = "swipeDeleteContent"
+                )
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(bgColor)
+                        .padding(horizontal = 20.dp),
+                    contentAlignment = Alignment.CenterEnd
                 ) {
-                    Icon(
-                        imageVector = Icons.Default.DeleteOutline,
-                        contentDescription = "Xóa",
-                        tint = contentColor,
-                        modifier = Modifier.size(20.dp)
-                    )
-                    Text(
-                        text = "Xóa",
-                        color = contentColor,
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
-                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.DeleteOutline,
+                            contentDescription = "Xóa",
+                            tint = contentColor,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "Xóa",
+                            color = contentColor,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp
+                        )
+                    }
                 }
             }
         },
@@ -1163,8 +1165,8 @@ private fun PatientHistoryCard(
         colors = CardDefaults.cardColors(
             containerColor = when {
                 isCurrentlyPlaying -> palette.speakerActiveBg
-                isEntered -> palette.subtle.copy(alpha = 0.72f)
-                else -> palette.surface.copy(alpha = 0.96f)
+                isEntered -> palette.subtle
+                else -> palette.surface
             }
         ),
         border = BorderStroke(
@@ -1293,9 +1295,19 @@ private fun PatientHistoryCard(
                         )
                     },
                     colors = FilterChipDefaults.filterChipColors(
+                        containerColor = palette.surface,
+                        labelColor = palette.primary,
                         selectedContainerColor = palette.primarySoft,
                         selectedLabelColor = palette.primary,
                         selectedLeadingIconColor = palette.primary
+                    ),
+                    border = FilterChipDefaults.filterChipBorder(
+                        enabled = true,
+                        selected = isEntered,
+                        borderColor = palette.primary.copy(alpha = 0.35f),
+                        selectedBorderColor = palette.primary.copy(alpha = 0.25f),
+                        borderWidth = 1.dp,
+                        selectedBorderWidth = 1.dp
                     )
                 )
             }
