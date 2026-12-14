@@ -173,7 +173,7 @@ object SettingHelpCatalog {
         title = "Cao độ giọng TTS (Pitch)",
         whatIsIt = "Độ trầm hay thanh/bổng của giọng AI (KHÔNG phải âm lượng to/nhỏ).",
         effectGuide = "• Tăng (> 1.0): Giọng cao, thanh, bay bổng hơn.\n• Giảm (< 1.0): Giọng trầm, ấm, dày hơn.",
-        defaultValue = "1.00"
+        defaultValue = "1.10"
     )
     val repeatCount = SettingHelpInfo(
         title = "Số lần lặp lại",
@@ -257,13 +257,19 @@ object SettingHelpCatalog {
         title = "Mức cân bằng âm lượng (Target RMS)",
         whatIsIt = "Độ lớn mục tiêu (tính bằng dBFS) mà tính năng Cân bằng giọng nói hướng tới. Số càng gần 0 thì càng to.",
         effectGuide = "• Tăng (vd -10 dBFS): Giọng phát ra to, lực hơn.\n• Giảm (vd -20 dBFS): Giọng phát ra nhỏ, dịu hơn.",
-        defaultValue = "-14 dBFS"
+        defaultValue = "-15 dBFS"
+    )
+    val nameEmphasisDb = SettingHelpInfo(
+        title = "Độ nhấn mạnh tên bệnh nhân",
+        whatIsIt = "Độ chênh lệch âm lượng (dB) giúp đoạn đọc Tên bệnh nhân (cả giọng thu âm và giọng AI) nổi bật hơn câu mở đầu & kết thúc.",
+        effectGuide = "• Tăng (+6 đến +10 dB): Tên bệnh nhân to vượt hẳn lên so với câu mẫu.\n• Giảm (0 dB): Tên và câu mẫu có độ lớn bằng nhau.",
+        defaultValue = "+4.5 dB"
     )
     val limiterCeilingDb = SettingHelpInfo(
         title = "Trần chặn Limiter (Ceiling)",
         whatIsIt = "Mức trần âm lượng tối đa cho phép phát ra loa, giúp bảo vệ loa và tránh rè/chói tai.",
         effectGuide = "• Tăng (gần 0 dBFS): Cho phép đỉnh âm thanh lớn hơn.\n• Giảm (vd -6 dBFS): Chặn âm lượng sớm hơn, chống rè mạnh hơn.",
-        defaultValue = "-3 dBFS"
+        defaultValue = "-5 dBFS"
     )
     val limiterAttackMs = SettingHelpInfo(
         title = "Limiter Attack",

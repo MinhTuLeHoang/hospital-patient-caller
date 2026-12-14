@@ -54,6 +54,7 @@ class SettingsRepository(private val context: Context) {
         val MIC_GAIN_FACTOR = floatPreferencesKey("mic_gain_factor")
         val ENABLE_VOICE_NORMALIZATION = booleanPreferencesKey("enable_voice_normalization")
         val TARGET_RMS_DB = floatPreferencesKey("target_rms_db")
+        val NAME_EMPHASIS_DB = floatPreferencesKey("name_emphasis_db")
         val LIMITER_CEILING_DB = floatPreferencesKey("limiter_ceiling_db")
         val LIMITER_ATTACK_MS = floatPreferencesKey("limiter_attack_ms")
         val LIMITER_RELEASE_MS = floatPreferencesKey("limiter_release_ms")
@@ -111,6 +112,7 @@ class SettingsRepository(private val context: Context) {
                 micGainFactor = prefs[Keys.MIC_GAIN_FACTOR] ?: defaults.micGainFactor,
                 enableVoiceNormalization = prefs[Keys.ENABLE_VOICE_NORMALIZATION] ?: defaults.enableVoiceNormalization,
                 targetRmsDb = prefs[Keys.TARGET_RMS_DB] ?: defaults.targetRmsDb,
+                nameEmphasisDb = prefs[Keys.NAME_EMPHASIS_DB] ?: defaults.nameEmphasisDb,
                 limiterCeilingDb = prefs[Keys.LIMITER_CEILING_DB] ?: defaults.limiterCeilingDb,
                 limiterAttackMs = prefs[Keys.LIMITER_ATTACK_MS] ?: defaults.limiterAttackMs,
                 limiterReleaseMs = prefs[Keys.LIMITER_RELEASE_MS] ?: defaults.limiterReleaseMs,
@@ -177,6 +179,7 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.MIC_GAIN_FACTOR] = settings.micGainFactor.coerceIn(1.0f, 6.0f)
             prefs[Keys.ENABLE_VOICE_NORMALIZATION] = settings.enableVoiceNormalization
             prefs[Keys.TARGET_RMS_DB] = settings.targetRmsDb.coerceIn(-25f, -6f)
+            prefs[Keys.NAME_EMPHASIS_DB] = settings.nameEmphasisDb.coerceIn(0f, 10f)
             prefs[Keys.LIMITER_CEILING_DB] = settings.limiterCeilingDb.coerceIn(-15f, 0f)
             prefs[Keys.LIMITER_ATTACK_MS] = settings.limiterAttackMs.coerceIn(1f, 50f)
             prefs[Keys.LIMITER_RELEASE_MS] = settings.limiterReleaseMs.coerceIn(10f, 500f)

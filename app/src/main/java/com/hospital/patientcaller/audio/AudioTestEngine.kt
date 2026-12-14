@@ -579,7 +579,7 @@ class AudioTestEngine(
         // 4. NORMALIZE & TIME-STRETCH
         System.arraycopy(gainTrimCopy, 0, workNormSpeed, 0, trimLen)
         if (settings.enableVoiceNormalization) {
-            val boostedVoiceTargetDb = (settings.targetRmsDb + 1.5f).coerceAtMost(-6f)
+            val boostedVoiceTargetDb = (settings.targetRmsDb + settings.nameEmphasisDb * 0.5f).coerceAtMost(-5f)
             PcmAudioProcessor.normalizeRmsInPlace(
                 buffer = workNormSpeed,
                 offset = 0,

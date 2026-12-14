@@ -49,6 +49,7 @@ object SettingsJsonSerializer {
             put("micGainFactor", settings.micGainFactor.toDouble())
             put("enableVoiceNormalization", settings.enableVoiceNormalization)
             put("targetRmsDb", settings.targetRmsDb.toDouble())
+            put("nameEmphasisDb", settings.nameEmphasisDb.toDouble())
             put("limiterCeilingDb", settings.limiterCeilingDb.toDouble())
             put("limiterAttackMs", settings.limiterAttackMs.toDouble())
             put("limiterReleaseMs", settings.limiterReleaseMs.toDouble())
@@ -114,6 +115,7 @@ object SettingsJsonSerializer {
             micGainFactor = obj.optDouble("micGainFactor", d.micGainFactor.toDouble()).toFloat().coerceIn(1.0f, 6.0f),
             enableVoiceNormalization = obj.optBoolean("enableVoiceNormalization", d.enableVoiceNormalization),
             targetRmsDb = obj.optDouble("targetRmsDb", d.targetRmsDb.toDouble()).toFloat().coerceIn(-25f, -6f),
+            nameEmphasisDb = obj.optDouble("nameEmphasisDb", d.nameEmphasisDb.toDouble()).toFloat().coerceIn(0f, 10f),
             limiterCeilingDb = obj.optDouble("limiterCeilingDb", d.limiterCeilingDb.toDouble()).toFloat().coerceIn(-15f, 0f),
             limiterAttackMs = obj.optDouble("limiterAttackMs", d.limiterAttackMs.toDouble()).toFloat().coerceIn(1f, 50f),
             limiterReleaseMs = obj.optDouble("limiterReleaseMs", d.limiterReleaseMs.toDouble()).toFloat().coerceIn(10f, 500f),

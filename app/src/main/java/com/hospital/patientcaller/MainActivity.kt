@@ -25,6 +25,7 @@ import com.hospital.patientcaller.data.AppLogger
 import com.hospital.patientcaller.data.AppUpdateChecker
 import com.hospital.patientcaller.data.CallStatus
 import com.hospital.patientcaller.data.PatientDebugExporter
+import com.hospital.patientcaller.ui.AppIconManager
 import com.hospital.patientcaller.ui.AudioTestScreen
 import com.hospital.patientcaller.ui.HospitalCallerTheme
 import com.hospital.patientcaller.ui.KeepScreenOnContainer
@@ -110,7 +111,12 @@ class MainActivity : ComponentActivity() {
                     AppUpdateChecker.cleanupOldApks(applicationContext)
                 }
 
-                // Tự động bật/tắt dịch vụ Giữ nền theo cấu hình
+                // Tự động bật/tắt dịch vụ Giữ nền và đồng bộ App Icon theo Theme
+                LaunchedEffect(settingsLoaded, settings.appTheme) {
+                    if (!settingsLoaded) return@LaunchedEffect
+                    AppIconManager.syncLauncherIcon(this@MainActivity, settings.appTheme)
+                }
+
                 LaunchedEffect(settingsLoaded, settings.keepBackgroundService) {
                     if (!settingsLoaded) return@LaunchedEffect
                     if (settings.keepBackgroundService && !isShiftRunning) {

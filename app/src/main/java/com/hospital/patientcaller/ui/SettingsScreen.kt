@@ -471,6 +471,15 @@ fun SettingsScreen(
                 )
 
                 FloatSliderSetting(
+                    title = "Độ nhấn mạnh tên bệnh nhân",
+                    help = SettingHelpCatalog.nameEmphasisDb,
+                    valueText = String.format("+%.1f dB", draft.nameEmphasisDb),
+                    value = draft.nameEmphasisDb,
+                    valueRange = 0f..10f,
+                    onValueChange = { draft = draft.copy(nameEmphasisDb = it) }
+                )
+
+                FloatSliderSetting(
                     title = "Trần chặn Limiter (Ceiling)",
                     help = SettingHelpCatalog.limiterCeilingDb,
                     valueText = "${draft.limiterCeilingDb.roundToInt()} dBFS",

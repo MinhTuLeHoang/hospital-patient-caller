@@ -168,6 +168,7 @@ fun AudioTestScreen(
         draft.silenceTrimThresholdDb,
         draft.enableVoiceNormalization,
         draft.targetRmsDb,
+        draft.nameEmphasisDb,
         draft.recordedVoiceSpeed,
         draft.limiterCeilingDb,
         draft.splicePaddingMs,
@@ -494,6 +495,15 @@ fun AudioTestScreen(
                                         onValueChange = { draft = draft.copy(targetRmsDb = it) }
                                     )
                                 }
+
+                                TestFloatSlider(
+                                    title = "Độ nhấn mạnh tên bệnh nhân",
+                                    help = SettingHelpCatalog.nameEmphasisDb,
+                                    valueText = String.format("+%.1f dB", draft.nameEmphasisDb),
+                                    value = draft.nameEmphasisDb,
+                                    valueRange = 0f..10f,
+                                    onValueChange = { draft = draft.copy(nameEmphasisDb = it) }
+                                )
 
                                 TestFloatSlider(
                                     title = "Tốc độ giọng thu âm",
