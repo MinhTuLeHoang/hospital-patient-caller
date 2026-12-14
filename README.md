@@ -2,15 +2,21 @@
 
 Android app hỗ trợ gọi tên bệnh nhân tại bệnh viện / phòng khám.
 
-## Ý tưởng chính
+## Giới thiệu & Tính năng hiện có
 
-- **Mục tiêu:** Tự động hóa và chuẩn hóa việc gọi tên bệnh nhân theo số thứ tự / phòng khám / quầy tiếp nhận, giúp giảm nhầm lẫn và quá tải cho nhân viên y tế.
-- **Tính năng dự kiến:**
-  - Nhập hoặc đồng bộ danh sách bệnh nhân chờ (tên, số thứ tự, phòng/quầy).
-  - Gọi tên bằng giọng nói (Text-to-Speech tiếng Việt) qua loa ngoài hoặc thiết bị hiển thị.
-  - Quản lý trạng thái: *Đang chờ*, *Đang gọi*, *Đã vào khám*, *Vắng mặt / Gọi lại*.
-  - Tùy chỉnh mẫu câu gọi (ví dụ: *"Mời bệnh nhân Nguyễn Văn A, số thứ tự 12, vào phòng khám số 3"*), tốc độ đọc và âm lượng.
-  - Hỗ trợ hiển thị màn hình chờ (TV/tablet) nếu cần mở rộng sau.
+Ứng dụng biến điện thoại Android thành bộ gọi tên bệnh nhân chuyên dụng cho phòng khám / phòng siêu âm, phát qua loa Bluetooth hoặc loa máy với âm thanh rõ ràng, chống rè và lọc tạp âm phòng.
+
+- **Gọi tên bệnh nhân (Hybrid & Full AI):**
+  - Nhấn giữ (hoặc chạm bật/tắt) để đọc tên bệnh nhân; hỗ trợ kéo vào vùng **Hủy** để hủy tức thì hoặc **Lưu tên** để thu liên tiếp nhiều bệnh nhân trong 1 lần giữ (*xoay chiêu*).
+  - Tự động ghép câu mẫu (`Xin mời bệnh nhân [Tên] đến [Phòng]`), hỗ trợ nhận diện giọng nói (Speech-to-Text tiếng Việt) kèm popup duyệt/sửa tên trước khi đọc bằng giọng AI.
+  - Nhấn mạnh giọng đọc tên bệnh nhân (tăng độ lớn và đọc chậm hơn nhẹ ở chế độ AI; Soft-Knee Compressor cho giọng thu âm) để bệnh nhân nghe rõ.
+- **Nói trực tiếp (Live Intercom):** Truyền giọng nói trực tiếp từ micro ra loa với bộ lọc ồn phần cứng/phần mềm và Limiter chống hú/vỡ tiếng.
+- **Quản lý hàng đợi & Lịch sử gọi:**
+  - Theo dõi trạng thái từng bệnh nhân (*Đang gọi*, *Đang chờ tới lượt*, *Đã vào*), tự động ngưng các lần lặp còn lại nếu bệnh nhân đã vào và chuyển sang người kế tiếp.
+  - Nút **Gọi lại** phát 1 lần (tự khóa khi đang phát/chờ), vuốt để xóa, hoặc nhấn giữ >5 giây trên thẻ bệnh nhân để đóng gói `.zip` dữ liệu âm thanh phục vụ debug.
+- **Chuyển phòng nhanh & Cấu hình chuyên sâu:**
+  - Chuyển nhanh giữa các phòng siêu âm (`1`, `2`, `VIP` hoặc tự cấu hình) ngay trên màn hình chính.
+  - Trang Cấu hình đầy đủ giải thích `?` cho từng tham số, **Phòng thử & Tinh chỉnh âm thanh (Audio Lab)** đa tầng kèm export `.zip`, Export/Import cấu hình JSON qua Clipboard, 4 theme pastel, giữ màn hình/chạy nền ổn định và tự kiểm tra/tải cập nhật APK từ GitHub Releases.
 
 ## Tech Stack
 
