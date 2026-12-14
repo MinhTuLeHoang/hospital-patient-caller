@@ -37,6 +37,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -81,6 +82,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -172,6 +174,14 @@ fun MainScreen(
     val isSpeakerActive = isPlayingAnnouncement || isLiveIntercomActive
     var showBluetoothDialog by remember { mutableStateOf(false) }
     var showClearAllDialog by remember { mutableStateOf(false) }
+    val historyListState = rememberLazyListState()
+
+    val topRecordId = history.firstOrNull()?.id
+    LaunchedEffect(topRecordId) {
+        if (topRecordId != null) {
+            historyListState.animateScrollToItem(0)
+        }
+    }
 
     val topBarBg = if (connectedBtDevice == null) {
         palette.warnBg.copy(alpha = 0.92f)
@@ -384,6 +394,7 @@ fun MainScreen(
                     }
                 } else {
                     LazyColumn(
+                        state = historyListState,
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
@@ -1167,7 +1178,7 @@ private fun ThumbZoneControls(
     val palette = LocalAppPalette.current
     val haptic = LocalHapticFeedback.current
     val density = LocalDensity.current
-    val hitSlopPx = with(density) { 18.dp.toPx() }
+    val hitSlopPx = with(density) { 8.dp.toPx() }
 
     val currentIsRecording by rememberUpdatedState(isRecordingName)
     val currentStartRecord by rememberUpdatedState(onStartRecordName)
@@ -1344,18 +1355,22 @@ private fun ThumbZoneControls(
                 }
             }
 
-            // 2 vùng nổi phía trên nút thu: Hủy (trái) & Lưu tên / Xoay chiêu (phải)
+            // 2 vùng nổi phía trên hẳn thanh preview (tránh đè lên "(1) Xin mời...") và tách xa 2 bên
             androidx.compose.animation.AnimatedVisibility(
                 visible = isRecordingName,
                 enter = fadeIn(tween(120)) + scaleIn(tween(120), initialScale = 0.85f),
                 exit = fadeOut(tween(110)) + scaleOut(tween(110), targetScale = 0.85f),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .offset(y = (-64).dp)
+                    .fillMaxWidth()
+                    .offset(y = (-108).dp)
                     .zIndex(10f)
             ) {
                 Row(
-                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     val cancelZone: @Composable () -> Unit = {
@@ -1380,6 +1395,7 @@ private fun ThumbZoneControls(
                                 color = if (isHoveringCancel) Color.White else palette.micActive.copy(alpha = 0.5f)
                             ),
                             modifier = Modifier
+                                .width(106.dp)
                                 .scale(trashScale)
                                 .onGloballyPositioned { coords ->
                                     trashBoundsInWindow = coords.boundsInWindow()
@@ -1393,9 +1409,9 @@ private fun ThumbZoneControls(
                                 )
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
                             ) {
                                 Icon(
                                     imageVector = Icons.Default.DeleteOutline,
@@ -1407,7 +1423,9 @@ private fun ThumbZoneControls(
                                     text = if (isHoveringCancel) "Thả hủy" else "Hủy",
                                     color = trashContentColor,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }
@@ -1431,10 +1449,11 @@ private fun ThumbZoneControls(
                             shape = CircleShape,
                             shadowElevation = 6.dp,
                             border = BorderStroke(
-                                width = if (isHoveringSaveNext) 2.dp else 1.dp,
-                                color = if (isHoveringSaveNext) Color.White else palette.primary.copy(alpha = 0.6f)
+                                width = if (isHoveringSaveNext || justSavedSplit) 2.dp else 1.dp,
+                                color = if (isHoveringSaveNext || justSavedSplit) Color.White else palette.primary.copy(alpha = 0.6f)
                             ),
                             modifier = Modifier
+                                .width(136.dp)
                                 .scale(saveScale)
                                 .onGloballyPositioned { coords ->
                                     saveBoundsInWindow = coords.boundsInWindow()
@@ -1445,9 +1464,9 @@ private fun ThumbZoneControls(
                                 }
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                horizontalArrangement = Arrangement.spacedBy(5.dp, Alignment.CenterHorizontally)
                             ) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
@@ -1459,7 +1478,9 @@ private fun ThumbZoneControls(
                                     text = if (batchSplitCount > 0) "Lưu tên ($batchSplitCount)" else "Lưu tên",
                                     color = saveContentColor,
                                     fontWeight = FontWeight.Bold,
-                                    fontSize = 13.sp
+                                    fontSize = 13.sp,
+                                    maxLines = 1,
+                                    softWrap = false
                                 )
                             }
                         }

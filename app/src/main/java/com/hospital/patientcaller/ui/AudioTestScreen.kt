@@ -920,7 +920,7 @@ private fun TestFloatSlider(
             )
             Text(text = valueText, fontWeight = FontWeight.SemiBold, fontSize = 13.sp)
         }
-        Slider(
+        SafeThumbSlider(
             value = value.coerceIn(valueRange.start, valueRange.endInclusive),
             onValueChange = onValueChange,
             valueRange = valueRange

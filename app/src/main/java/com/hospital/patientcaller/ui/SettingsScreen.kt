@@ -1051,7 +1051,7 @@ private fun FloatSliderSetting(
             )
             Text(text = valueText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
         }
-        Slider(
+        SafeThumbSlider(
             value = value.coerceIn(valueRange.start, valueRange.endInclusive),
             onValueChange = onValueChange,
             valueRange = valueRange
@@ -1081,7 +1081,7 @@ private fun IntSliderSetting(
             )
             Text(text = valueText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
         }
-        Slider(
+        SafeThumbSlider(
             value = value.toFloat().coerceIn(valueRange.first.toFloat(), valueRange.last.toFloat()),
             onValueChange = { onValueChange(it.roundToInt()) },
             valueRange = valueRange.first.toFloat()..valueRange.last.toFloat()
@@ -1112,7 +1112,7 @@ private fun LongSliderSetting(
             )
             Text(text = valueText, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
         }
-        Slider(
+        SafeThumbSlider(
             value = value.toFloat().coerceIn(valueRange.first.toFloat(), valueRange.last.toFloat()),
             onValueChange = { raw ->
                 val snapped = ((raw / step).roundToInt() * step).coerceIn(valueRange.first, valueRange.last)
