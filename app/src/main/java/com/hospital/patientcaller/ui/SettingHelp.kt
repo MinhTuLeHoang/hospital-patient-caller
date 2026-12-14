@@ -1,6 +1,9 @@
 package com.hospital.patientcaller.ui
 
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,6 +17,7 @@ import androidx.compose.material.icons.automirrored.filled.HelpOutline
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -21,12 +25,16 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.abs
 
 data class SettingHelpInfo(
     val title: String,
@@ -34,6 +42,81 @@ data class SettingHelpInfo(
     val effectGuide: String,
     val defaultValue: String
 )
+
+/**
+ * Slider chống chạm nhầm khi cuộn trang:
+ * - Chạm vào phần thanh ngang (ngoài núm kéo) không làm nhảy giá trị.
+ * - Chỉ khi chạm vào vùng núm kéo (thumb) và kéo ngang mới thay đổi giá trị;
+ *   nếu vuốt dọc thì nhường hoàn toàn cho cuộn trang.
+ */
+@Composable
+fun SafeThumbSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    valueRange: ClosedFloatingPointRange<Float>,
+    modifier: Modifier = Modifier
+) {
+    val clamped = value.coerceIn(valueRange.start, valueRange.endInclusive)
+    val currentValue by rememberUpdatedState(clamped)
+    val currentOnValueChange by rememberUpdatedState(onValueChange)
+    val density = LocalDensity.current
+    val thumbInsetPx = with(density) { 10.dp.toPx() }
+    val thumbHitRadiusPx = with(density) { 24.dp.toPx() }
+
+    Box(modifier = modifier.fillMaxWidth()) {
+        Slider(
+            value = clamped,
+            onValueChange = {},
+            valueRange = valueRange,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .pointerInput(valueRange) {
+                    val touchSlop = viewConfiguration.touchSlop
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val trackWidth = (size.width - 2f * thumbInsetPx).coerceAtLeast(1f)
+                        val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(1e-6f)
+                        val fraction = ((currentValue - valueRange.start) / span).coerceIn(0f, 1f)
+                        val thumbCenterX = thumbInsetPx + fraction * trackWidth
+
+                        // Chỉ nhận thao tác nếu điểm chạm nằm trong vùng núm kéo (thumb)
+                        if (abs(down.position.x - thumbCenterX) > thumbHitRadiusPx) {
+                            return@awaitEachGesture
+                        }
+
+                        var dragging = false
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) break
+
+                            if (!dragging) {
+                                val dx = abs(change.position.x - down.position.x)
+                                val dy = abs(change.position.y - down.position.y)
+                                if (dy > touchSlop && dy > dx) {
+                                    // Người dùng đang vuốt dọc để cuộn trang -> nhả ra ngay
+                                    return@awaitEachGesture
+                                }
+                                if (dx > touchSlop && dx >= dy) {
+                                    dragging = true
+                                }
+                            }
+
+                            if (dragging) {
+                                change.consume()
+                                val newFraction = ((change.position.x - thumbInsetPx) / trackWidth).coerceIn(0f, 1f)
+                                val newVal = valueRange.start + newFraction * span
+                                currentOnValueChange(newVal)
+                            }
+                        }
+                    }
+                }
+        )
+    }
+}
 
 /**
  * Nhãn cấu hình kèm nút `?`. Khi bấm vào `?` sẽ hiện hộp thoại giải thích trực quan:
