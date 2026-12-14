@@ -32,6 +32,7 @@ import java.io.File
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.min
+import kotlin.math.pow
 
 /**
  * Hybrid Audio Splicing Engine:
@@ -207,7 +208,7 @@ class HybridAnnouncerEngine(
 
     suspend fun ensureTemplatesRendered(settings: AppSettings) {
         val effectiveSuffix = settings.effectiveSuffixText()
-        val key = "${settings.prefixText}|$effectiveSuffix|${settings.ttsSpeechRate}|${settings.ttsPitch}|${settings.enableVoiceNormalization}|${settings.targetRmsDb}"
+        val key = "${settings.prefixText}|$effectiveSuffix|${settings.ttsSpeechRate}|${settings.ttsPitch}|${settings.enableVoiceNormalization}|${settings.targetRmsDb}|${settings.nameEmphasisDb}"
         if (lastRenderedKey == null && ttsKeyFile.exists()) {
             lastRenderedKey = runCatching { ttsKeyFile.readText() }.getOrNull()
         }
@@ -239,13 +240,14 @@ class HybridAnnouncerEngine(
             }
         }
 
-        val templateTargetDb = (settings.targetRmsDb - 5.0f).coerceAtLeast(-28f)
+        val templateTargetDb = (settings.targetRmsDb - settings.nameEmphasisDb * 0.5f).coerceAtLeast(-28f)
+        val templateGain = 10.0f.pow(-settings.nameEmphasisDb / 20.0f).coerceIn(0.25f, 1.0f)
         prefixSampleCount = if (settings.prefixText.isNotBlank() && prefixFile.exists()) {
             val count = PcmAudioProcessor.readWavIntoBuffer(prefixFile, prefixBuffer, PcmAudioProcessor.SAMPLE_RATE)
             if (settings.enableVoiceNormalization) {
                 PcmAudioProcessor.normalizeRmsInPlace(prefixBuffer, 0, count, templateTargetDb)
             } else {
-                PcmAudioProcessor.applyGainInPlace(prefixBuffer, 0, count, 0.56f)
+                PcmAudioProcessor.applyGainInPlace(prefixBuffer, 0, count, templateGain)
             }
             count
         } else {
@@ -256,7 +258,7 @@ class HybridAnnouncerEngine(
             if (settings.enableVoiceNormalization) {
                 PcmAudioProcessor.normalizeRmsInPlace(suffixBuffer, 0, count, templateTargetDb)
             } else {
-                PcmAudioProcessor.applyGainInPlace(suffixBuffer, 0, count, 0.56f)
+                PcmAudioProcessor.applyGainInPlace(suffixBuffer, 0, count, templateGain)
             }
             count
         } else {
@@ -534,7 +536,7 @@ class HybridAnnouncerEngine(
             }
 
             if (settings.enableVoiceNormalization) {
-                val boostedVoiceTargetDb = (settings.targetRmsDb + 1.5f).coerceAtMost(-6f)
+                val boostedVoiceTargetDb = (settings.targetRmsDb + settings.nameEmphasisDb * 0.5f).coerceAtMost(-5f)
                 PcmAudioProcessor.normalizeRmsInPlace(
                     buffer = recordBuffer,
                     offset = trimStart,
@@ -679,7 +681,7 @@ class HybridAnnouncerEngine(
                 if (trimLength <= PcmAudioProcessor.SAMPLE_RATE / 25) continue
 
                 if (settings.enableVoiceNormalization) {
-                    val boostedVoiceTargetDb = (settings.targetRmsDb + 1.5f).coerceAtMost(-6f)
+                    val boostedVoiceTargetDb = (settings.targetRmsDb + settings.nameEmphasisDb * 0.5f).coerceAtMost(-5f)
                     PcmAudioProcessor.normalizeRmsInPlace(
                         buffer = segmentWorkBuffer,
                         offset = trimStart,
@@ -1007,12 +1009,10 @@ class HybridAnnouncerEngine(
         runCatching { tempFile.delete() }
         if (loadedSamples <= 0) return
 
-        // Nhấn mạnh tên bệnh nhân: tăng +4.5 dB so với câu mở đầu & kết thúc (an toàn peak)
+        // Nhấn mạnh tên bệnh nhân theo cấu hình nameEmphasisDb
         if (settings.enableVoiceNormalization) {
-            val boostedTargetDb = (settings.targetRmsDb + 4.5f).coerceAtMost(-4f)
+            val boostedTargetDb = (settings.targetRmsDb + settings.nameEmphasisDb * 0.5f).coerceAtMost(-5f)
             PcmAudioProcessor.normalizeRmsInPlace(replayBuffer, 0, loadedSamples, boostedTargetDb)
-        } else {
-            PcmAudioProcessor.applyGainInPlace(replayBuffer, 0, loadedSamples, 1.55f)
         }
         PcmAudioProcessor.applyEdgeFadeInPlace(
             buffer = replayBuffer,
@@ -1294,10 +1294,8 @@ class HybridAnnouncerEngine(
         if (loaded <= 0) return 0
 
         if (settings.enableVoiceNormalization) {
-            val boostedTargetDb = (settings.targetRmsDb + 4.5f).coerceAtMost(-4f)
+            val boostedTargetDb = (settings.targetRmsDb + settings.nameEmphasisDb * 0.5f).coerceAtMost(-5f)
             PcmAudioProcessor.normalizeRmsInPlace(nameBuf, 0, loaded, boostedTargetDb)
-        } else {
-            PcmAudioProcessor.applyGainInPlace(nameBuf, 0, loaded, 1.55f)
         }
         PcmAudioProcessor.applyEdgeFadeInPlace(
             buffer = nameBuf,

@@ -1,0 +1,26 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Soft Indigo Circle Badge -->
+    <path
+        android:fillColor="#5D6CE0"
+        android:pathData="M54,54m-25,0a25,25 0,1 1,50 0a25,25 0,1 1,-50 0" />
+    <!-- White Crescent Moon + Speaker Wave -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M49,38c-7.7,1.4 -13,8.6 -11.6,16.3c1.4,7.7 8.6,13 16.3,11.6c4.3,-0.8 7.9,-3.3 10.1,-6.8c-5.6,1.1 -11.4,-2.2 -13.1,-7.8c-1.6,-5.4 1.1,-11.1 6.2,-13.3C54.4,37.4 51.7,37.5 49,38z" />
+    <!-- Cute Sparkles -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M62,40l2.2,4.8l4.8,2.2l-4.8,2.2L62,54l-2.2,-4.8L55,47l4.8,-2.2z" />
+    <path
+        android:fillColor="#8266DC"
+        android:fillAlpha="0.75"
+        android:pathData="M31,32l1.8,3.7l3.7,1.8l-3.7,1.8L31,43l-1.8,-3.7l-3.7,-1.8l3.7,-1.8z" />
+    <path
+        android:fillColor="#8266DC"
+        android:fillAlpha="0.75"
+        android:pathData="M76,68l1.6,3.2l3.2,1.6l-3.2,1.6L76,77.6l-1.6,-3.2l-3.2,-1.6l3.2,-1.6z" />
+</vector>

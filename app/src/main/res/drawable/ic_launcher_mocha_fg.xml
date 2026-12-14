@@ -1,0 +1,47 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Cute Teddy Bear Ears -->
+    <path
+        android:fillColor="#8F6448"
+        android:pathData="M37,39m-9,0a9,9 0,1 1,18 0a9,9 0,1 1,-18 0" />
+    <path
+        android:fillColor="#8F6448"
+        android:pathData="M71,39m-9,0a9,9 0,1 1,18 0a9,9 0,1 1,-18 0" />
+    <path
+        android:fillColor="#DFC6B4"
+        android:pathData="M37,39m-4.5,0a4.5,4.5 0,1 1,9 0a4.5,4.5 0,1 1,-9 0" />
+    <path
+        android:fillColor="#DFC6B4"
+        android:pathData="M71,39m-4.5,0a4.5,4.5 0,1 1,9 0a4.5,4.5 0,1 1,-9 0" />
+    <!-- Cute Bear Head -->
+    <path
+        android:fillColor="#8F6448"
+        android:pathData="M54,35c13.3,0 24,9.8 24,22c0,12.2 -10.7,22 -24,22c-13.3,0 -24,-9.8 -24,-22C30,44.8 40.7,35 54,35z" />
+    <!-- Rosy Cheeks -->
+    <path
+        android:fillColor="#CF7E95"
+        android:fillAlpha="0.55"
+        android:pathData="M38,60m-3.6,0a3.6,2.4 0,1 1,7.2 0a3.6,2.4 0,1 1,-7.2 0" />
+    <path
+        android:fillColor="#CF7E95"
+        android:fillAlpha="0.55"
+        android:pathData="M70,60m-3.6,0a3.6,2.4 0,1 1,7.2 0a3.6,2.4 0,1 1,-7.2 0" />
+    <!-- Eyes -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M44,54m-2.6,0a2.6,2.6 0,1 1,5.2 0a2.6,2.6 0,1 1,-5.2 0" />
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M64,54m-2.6,0a2.6,2.6 0,1 1,5.2 0a2.6,2.6 0,1 1,-5.2 0" />
+    <!-- Cream Snout -->
+    <path
+        android:fillColor="#FFF8F2"
+        android:pathData="M54,58c5.2,0 9.4,3.3 9.4,7.4c0,4.1 -4.2,7.4 -9.4,7.4c-5.2,0 -9.4,-3.3 -9.4,-7.4C44.6,61.3 48.8,58 54,58z" />
+    <!-- Cute Nose -->
+    <path
+        android:fillColor="#5B3B28"
+        android:pathData="M54,61.5c2,0 3.5,1.2 3.5,2.6c0,1.4 -1.5,2.6 -3.5,2.6c-2,0 -3.5,-1.2 -3.5,-2.6C50.5,62.7 52,61.5 54,61.5z" />
+</vector>

@@ -1,0 +1,25 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path
+        android:fillColor="#485E82"
+        android:pathData="M54,30h0a24,24 0,0 1,24 24v0a24,24 0,0 1,-24 24h0a24,24 0,0 1,-24 -24v0a24,24 0,0 1,24 -24z" />
+    <!-- Clean Medical Speaker + Soundwaves -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M41,49h6.5l6.5,-6v22l-6.5,-6H41c-1.1,0 -2,-0.9 -2,-2v-6C39,49.9 39.9,49 41,49z" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:pathData="M60,46.5c2.5,2.5 2.5,12.5 0,15" />
+    <path
+        android:fillColor="#00000000"
+        android:strokeColor="#FFFFFF"
+        android:strokeWidth="3"
+        android:strokeLineCap="round"
+        android:pathData="M66,42c4.2,4.5 4.2,19.5 0,24" />
+</vector>
