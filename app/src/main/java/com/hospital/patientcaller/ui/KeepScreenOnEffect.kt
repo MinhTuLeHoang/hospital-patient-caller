@@ -47,6 +47,7 @@ fun KeepScreenOnContainer(
     dimAfterIdleSeconds: Int,
     dimBrightnessLevel: Float,
     isBusy: Boolean,
+    onDimmedChanged: (Boolean) -> Unit = {},
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
@@ -126,6 +127,14 @@ fun KeepScreenOnContainer(
             WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE
         }
         window.attributes = lp
+    }
+
+    LaunchedEffect(isDimmed) {
+        onDimmedChanged(isDimmed)
+    }
+
+    DisposableEffect(Unit) {
+        onDispose { onDimmedChanged(false) }
     }
 
     Box(

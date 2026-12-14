@@ -15,6 +15,7 @@ import com.hospital.patientcaller.data.AppSettings
 import com.hospital.patientcaller.data.HistoryRepository
 import com.hospital.patientcaller.data.PatientCallRecord
 import com.hospital.patientcaller.data.SettingsRepository
+import com.hospital.patientcaller.data.VoiceDebugArchiveRepository
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -49,8 +50,14 @@ class HybridAnnouncerEngine(
     private val bluetoothRouter: BluetoothRouter,
     private val noiseFilterProcessor: NoiseFilterProcessor,
     private val coordinator: AudioSessionCoordinator,
-    private val patientNameTranscriber: PatientNameTranscriber
+    private val patientNameTranscriber: PatientNameTranscriber,
+    private val voiceDebugArchiveRepository: VoiceDebugArchiveRepository? = null
 ) {
+    private val appVersionName: String by lazy {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+        }.getOrDefault("")
+    }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     private val _isRecordingName = MutableStateFlow(false)
@@ -673,12 +680,21 @@ class HybridAnnouncerEngine(
                 sampleRate = PcmAudioProcessor.SAMPLE_RATE
             )
 
-            historyRepository.addCallRecord(
+            val record = historyRepository.addCallRecord(
                 id = callId,
                 wavFilePath = wavFile.absolutePath,
                 initialCallCount = settings.repeatCount,
                 maxHistoryCount = settings.maxHistoryCount
             )
+            if (settings.enableVoiceDebugArchive) {
+                voiceDebugArchiveRepository?.archiveVoiceAsync(
+                    record = record,
+                    rawFile = rawWavFile,
+                    outputFile = wavFile,
+                    settings = settings,
+                    appVersionName = appVersionName
+                )
+            }
 
             if (settings.enableAiFullRead && settings.enableSpeechToText && patientNameTranscriber.isSupported()) {
                 _isTranscribing.value = true
@@ -826,6 +842,15 @@ class HybridAnnouncerEngine(
                     initialCallCount = settings.repeatCount,
                     maxHistoryCount = settings.maxHistoryCount
                 )
+                if (settings.enableVoiceDebugArchive) {
+                    voiceDebugArchiveRepository?.archiveVoiceAsync(
+                        record = record,
+                        rawFile = rawWavFile,
+                        outputFile = wavFile,
+                        settings = settings,
+                        appVersionName = appVersionName
+                    )
+                }
 
                 var recognized = ""
                 if (sttSupported) {

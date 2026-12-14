@@ -1,6 +1,7 @@
 package com.hospital.patientcaller
 
 import android.app.Application
+import com.hospital.patientcaller.audio.AmbientNoiseRecorder
 import com.hospital.patientcaller.audio.AudioSessionCoordinator
 import com.hospital.patientcaller.audio.AudioTestEngine
 import com.hospital.patientcaller.audio.BluetoothRouter
@@ -10,6 +11,7 @@ import com.hospital.patientcaller.audio.NoiseFilterProcessor
 import com.hospital.patientcaller.audio.PatientNameTranscriber
 import com.hospital.patientcaller.data.HistoryRepository
 import com.hospital.patientcaller.data.SettingsRepository
+import com.hospital.patientcaller.data.VoiceDebugArchiveRepository
 
 /**
  * Manual DI container siêu nhẹ, không dùng Hilt/Dagger.
@@ -24,6 +26,10 @@ class CallerApplication : Application() {
 
     val historyRepository: HistoryRepository by lazy {
         HistoryRepository(applicationContext)
+    }
+
+    val voiceDebugArchiveRepository: VoiceDebugArchiveRepository by lazy {
+        VoiceDebugArchiveRepository(applicationContext)
     }
 
     val bluetoothRouter: BluetoothRouter by lazy {
@@ -62,7 +68,8 @@ class CallerApplication : Application() {
             bluetoothRouter = bluetoothRouter,
             noiseFilterProcessor = noiseFilterProcessor,
             coordinator = audioSessionCoordinator,
-            patientNameTranscriber = patientNameTranscriber
+            patientNameTranscriber = patientNameTranscriber,
+            voiceDebugArchiveRepository = voiceDebugArchiveRepository
         )
     }
 
@@ -72,6 +79,15 @@ class CallerApplication : Application() {
             coordinator = audioSessionCoordinator,
             patientNameTranscriber = patientNameTranscriber,
             hybridAnnouncerEngine = hybridAnnouncerEngine
+        )
+    }
+
+    val ambientNoiseRecorder: AmbientNoiseRecorder by lazy {
+        AmbientNoiseRecorder(
+            context = applicationContext,
+            bluetoothRouter = bluetoothRouter,
+            coordinator = audioSessionCoordinator,
+            voiceDebugArchiveRepository = voiceDebugArchiveRepository
         )
     }
 }

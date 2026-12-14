@@ -4,7 +4,6 @@ import android.media.audiofx.AcousticEchoCanceler
 import android.media.audiofx.NoiseSuppressor
 import com.hospital.patientcaller.data.NoiseReductionLevel
 import kotlin.math.PI
-import kotlin.math.abs
 import kotlin.math.exp
 
 /**
@@ -21,8 +20,8 @@ class NoiseFilterProcessor {
     private var hpfPrevInput: Float = 0f
     private var hpfPrevOutput: Float = 0f
 
-    // Trạng thái Adaptive Noise Gate (primitive fields -> zero allocation)
-    private var gateEnvelope: Float = 0f
+    // Trạng thái Adaptive Noise Gate theo năng lượng RMS (primitive fields -> zero allocation)
+    private var gateEnergy: Float = 0f
     private var gateGain: Float = 1f
 
     fun attachHardwareEffects(
@@ -57,7 +56,7 @@ class NoiseFilterProcessor {
     fun resetFilterState() {
         hpfPrevInput = 0f
         hpfPrevOutput = 0f
-        gateEnvelope = 0f
+        gateEnergy = 0f
         gateGain = 1f
     }
 
@@ -100,10 +99,14 @@ class NoiseFilterProcessor {
         val dt = 1.0f / sampleRate.toFloat()
         val hpfAlpha = rc / (rc + dt)
 
-        // Hệ số Envelope follower (~5ms attack, ~80ms release)
-        val envAttack = exp(-1.0f / (0.005f * sampleRate))
-        val envRelease = exp(-1.0f / (0.080f * sampleRate))
-        val gainSmooth = 0.02f
+        // So sánh trực tiếp theo bình phương năng lượng (yHpf^2 vs threshold^2) để tránh sqrt() mỗi sample
+        val gateThresholdSq = gateThreshold * gateThreshold
+
+        // Symmetric 5ms RMS energy EMA: không bị gai nhiễu đơn lẻ đẩy vọt như peak-follower,
+        // nhưng vẫn vượt ngưỡng trong < 0.2ms khi có âm bật hơi T/P.
+        val rmsAlpha = exp(-1.0f / (0.005f * sampleRate))
+        val gainOpenSmooth = 0.08f   // mở gate nhanh (<1ms) để giữ trọn phụ âm bật hơi đầu từ
+        val gainCloseSmooth = 0.0015f // đóng gate êm (~30-60ms) để không bị khựng giữa các âm tiết
 
         val end = offset + length
         for (i in offset until end) {
@@ -114,13 +117,13 @@ class NoiseFilterProcessor {
             hpfPrevInput = x
             hpfPrevOutput = yHpf
 
-            // 2. Adaptive Noise Gate
-            val absY = abs(yHpf)
-            val envCoeff = if (absY > gateEnvelope) envAttack else envRelease
-            gateEnvelope = envCoeff * gateEnvelope + (1.0f - envCoeff) * absY
+            // 2. RMS Energy Noise Gate (đo năng lượng thực, mở nhanh - đóng êm)
+            val energy = yHpf * yHpf
+            gateEnergy = rmsAlpha * gateEnergy + (1.0f - rmsAlpha) * energy
 
-            val targetGain = if (gateEnvelope >= gateThreshold) 1.0f else gateFloor
-            gateGain += (targetGain - gateGain) * gainSmooth
+            val targetGain = if (gateEnergy >= gateThresholdSq) 1.0f else gateFloor
+            val smooth = if (targetGain > gateGain) gainOpenSmooth else gainCloseSmooth
+            gateGain += (targetGain - gateGain) * smooth
 
             val outFloat = yHpf * gateGain * 32767.0f
             val clamped = when {
