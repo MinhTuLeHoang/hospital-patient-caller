@@ -84,6 +84,10 @@ class MainActivity : ComponentActivity() {
 
                 var currentScreen by remember { mutableStateOf(AppScreen.MAIN) }
                 var localHintMessage by remember { mutableStateOf<String?>(null) }
+                var liveControlJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+                var pendingDebugExportRecord by remember {
+                    mutableStateOf<com.hospital.patientcaller.data.PatientCallRecord?>(null)
+                }
 
                 val permissionLauncher = rememberLauncherForActivityResult(
                     contract = ActivityResultContracts.RequestMultiplePermissions()
@@ -157,7 +161,9 @@ class MainActivity : ComponentActivity() {
                     liveError != null -> liveError
                     else -> announcerStatus
                 }
-                val isBusy = isRecordingName || isLiveActive || isPlayingAnnouncement
+                val isBusy = isRecordingName || isLiveActive || isPlayingAnnouncement ||
+                    isTranscribing || pendingPreview != null || pendingBatchPreview.isNotEmpty() ||
+                    pendingDebugExportRecord != null
                 val appVersionName = remember {
                     runCatching {
                         packageManager.getPackageInfo(packageName, 0).versionName.orEmpty()
@@ -306,12 +312,21 @@ class MainActivity : ComponentActivity() {
                                     if (hasAudioPermission()) {
                                         localHintMessage = null
                                         app.hybridAnnouncerEngine.clearStatusMessage()
-                                        app.hybridAnnouncerEngine.stopPlayback()
-                                        app.liveIntercomEngine.startLive()
+                                        val prev = liveControlJob
+                                        liveControlJob = scope.launch {
+                                            prev?.join()
+                                            app.hybridAnnouncerEngine.pauseForLiveIntercomAndWait()
+                                            app.liveIntercomEngine.startLive()
+                                        }
                                     }
                                 },
                                 onStopLiveIntercom = {
-                                    app.liveIntercomEngine.stopLive()
+                                    val prev = liveControlJob
+                                    liveControlJob = scope.launch {
+                                        prev?.join()
+                                        app.liveIntercomEngine.stopLiveAndWait()
+                                        app.hybridAnnouncerEngine.resumeAfterLiveIntercom()
+                                    }
                                 },
                                 onStopPlayback = {
                                     app.hybridAnnouncerEngine.stopPlayback()
@@ -341,35 +356,47 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                                 onExportDebug = { record ->
-                                    scope.launch {
-                                        runCatching {
-                                            localHintMessage = "Đang đóng gói dữ liệu debug..."
-                                            val zipFile = PatientDebugExporter.exportZip(
-                                                context = this@MainActivity,
-                                                record = record,
-                                                historyRepository = app.historyRepository,
-                                                settings = settings,
-                                                appVersionName = appVersionName
-                                            )
-                                            localHintMessage = null
-                                            val uri = FileProvider.getUriForFile(
-                                                this@MainActivity,
-                                                "${packageName}.fileprovider",
-                                                zipFile
-                                            )
-                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                                type = "application/zip"
-                                                putExtra(Intent.EXTRA_STREAM, uri)
-                                                putExtra(Intent.EXTRA_SUBJECT, "Debug audio: ${record.label}")
-                                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                                            }
-                                            startActivity(Intent.createChooser(shareIntent, "Gửi gói debug âm thanh"))
-                                        }.onFailure { err ->
-                                            localHintMessage = "Không thể xuất gói debug: ${err.message}"
-                                        }
-                                    }
+                                    pendingDebugExportRecord = record
                                 }
                             )
+                            val exportTarget = pendingDebugExportRecord
+                            if (exportTarget != null) {
+                                com.hospital.patientcaller.ui.DebugReasonDialog(
+                                    subtitle = "Bệnh nhân: ${exportTarget.label}",
+                                    onDismiss = { pendingDebugExportRecord = null },
+                                    onConfirm = { reasonNote ->
+                                        pendingDebugExportRecord = null
+                                        scope.launch {
+                                            runCatching {
+                                                localHintMessage = "Đang đóng gói dữ liệu debug..."
+                                                val zipFile = PatientDebugExporter.exportZip(
+                                                    context = this@MainActivity,
+                                                    record = exportTarget,
+                                                    historyRepository = app.historyRepository,
+                                                    settings = settings,
+                                                    appVersionName = appVersionName,
+                                                    reasonNote = reasonNote
+                                                )
+                                                localHintMessage = null
+                                                val uri = FileProvider.getUriForFile(
+                                                    this@MainActivity,
+                                                    "${packageName}.fileprovider",
+                                                    zipFile
+                                                )
+                                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                    type = "application/zip"
+                                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                                    putExtra(Intent.EXTRA_SUBJECT, "Debug audio: ${exportTarget.label}")
+                                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                }
+                                                startActivity(Intent.createChooser(shareIntent, "Gửi gói debug âm thanh"))
+                                            }.onFailure { err ->
+                                                localHintMessage = "Không thể xuất gói debug: ${err.message}"
+                                            }
+                                        }
+                                    }
+                                )
+                            }
                         }
                     }
                 }

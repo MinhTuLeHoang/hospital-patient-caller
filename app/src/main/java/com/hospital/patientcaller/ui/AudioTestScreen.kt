@@ -116,6 +116,7 @@ fun AudioTestScreen(
     var draft by remember(initialSettings) { mutableStateOf(initialSettings) }
     var showConfigPanel by remember { mutableStateOf(true) }
     var isExporting by remember { mutableStateOf(false) }
+    var showExportReasonDialog by remember { mutableStateOf(false) }
     var exportError by remember { mutableStateOf<String?>(null) }
 
     val isRecordingName by audioTestEngine.isRecordingName.collectAsState()
@@ -130,7 +131,7 @@ fun AudioTestScreen(
 
     val currentDraft by rememberUpdatedState(draft)
 
-    val triggerExportZip: () -> Unit = {
+    val performExportZip: (String) -> Unit = { reasonNote ->
         if (!isExporting && stages.isNotEmpty()) {
             isExporting = true
             exportError = null
@@ -139,7 +140,8 @@ fun AudioTestScreen(
                     val zipFile = audioTestEngine.exportTestZip(
                         context = context,
                         settings = currentDraft,
-                        appVersionName = appVersionName
+                        appVersionName = appVersionName,
+                        reasonNote = reasonNote
                     )
                     val uri = FileProvider.getUriForFile(
                         context,
@@ -159,6 +161,23 @@ fun AudioTestScreen(
                 isExporting = false
             }
         }
+    }
+
+    val triggerExportZip: () -> Unit = {
+        if (!isExporting && stages.isNotEmpty()) {
+            showExportReasonDialog = true
+        }
+    }
+
+    if (showExportReasonDialog) {
+        DebugReasonDialog(
+            subtitle = "Audio Lab (${stages.size} tầng âm thanh)",
+            onDismiss = { showExportReasonDialog = false },
+            onConfirm = { reasonNote ->
+                showExportReasonDialog = false
+                performExportZip(reasonNote)
+            }
+        )
     }
 
     // Tính toán lại toàn bộ các Row âm thanh ngay khi người dùng chỉnh thông số phần mềm

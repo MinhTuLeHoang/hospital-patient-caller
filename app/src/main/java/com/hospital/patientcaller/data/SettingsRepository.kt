@@ -43,12 +43,15 @@ class SettingsRepository(private val context: Context) {
         val SPLICE_PADDING_MS = longPreferencesKey("splice_padding_ms")
         val LEAD_IN_SILENCE_MS = longPreferencesKey("lead_in_silence_ms")
         val TAIL_CAPTURE_MS = longPreferencesKey("tail_capture_ms")
+        val MIN_HOLD_DURATION_MS = longPreferencesKey("min_hold_duration_ms")
+        val MIN_SPEECH_DURATION_MS = longPreferencesKey("min_speech_duration_ms")
 
         val PREFERRED_BT_ADDRESS = stringPreferencesKey("preferred_bt_address")
         val ENABLE_HW_NS = booleanPreferencesKey("enable_hw_ns")
         val ENABLE_AEC = booleanPreferencesKey("enable_aec")
         val ENABLE_STT = booleanPreferencesKey("enable_stt")
         val ENABLE_AI_FULL_READ = booleanPreferencesKey("enable_ai_full_read")
+        val PREFER_GOOGLE_TTS = booleanPreferencesKey("prefer_google_tts")
         val STT_AUTO_APPROVE_SECONDS = intPreferencesKey("stt_auto_approve_seconds")
         val NOISE_REDUCTION_LEVEL = stringPreferencesKey("noise_reduction_level")
         val MIC_GAIN_FACTOR = floatPreferencesKey("mic_gain_factor")
@@ -99,12 +102,15 @@ class SettingsRepository(private val context: Context) {
                 splicePaddingMs = prefs[Keys.SPLICE_PADDING_MS] ?: defaults.splicePaddingMs,
                 leadInSilenceMs = prefs[Keys.LEAD_IN_SILENCE_MS] ?: defaults.leadInSilenceMs,
                 tailCaptureMs = prefs[Keys.TAIL_CAPTURE_MS] ?: defaults.tailCaptureMs,
+                minHoldDurationMs = prefs[Keys.MIN_HOLD_DURATION_MS] ?: defaults.minHoldDurationMs,
+                minSpeechDurationMs = prefs[Keys.MIN_SPEECH_DURATION_MS] ?: defaults.minSpeechDurationMs,
 
                 preferredBluetoothAddress = prefs[Keys.PREFERRED_BT_ADDRESS] ?: defaults.preferredBluetoothAddress,
                 enableHardwareNoiseSuppressor = prefs[Keys.ENABLE_HW_NS] ?: defaults.enableHardwareNoiseSuppressor,
                 enableEchoCanceler = prefs[Keys.ENABLE_AEC] ?: defaults.enableEchoCanceler,
                 enableSpeechToText = prefs[Keys.ENABLE_STT] ?: defaults.enableSpeechToText,
                 enableAiFullRead = prefs[Keys.ENABLE_AI_FULL_READ] ?: defaults.enableAiFullRead,
+                preferGoogleTts = prefs[Keys.PREFER_GOOGLE_TTS] ?: defaults.preferGoogleTts,
                 sttAutoApproveSeconds = prefs[Keys.STT_AUTO_APPROVE_SECONDS] ?: defaults.sttAutoApproveSeconds,
                 noiseReductionLevel = prefs[Keys.NOISE_REDUCTION_LEVEL]
                     ?.let { runCatching { NoiseReductionLevel.valueOf(it) }.getOrNull() }
@@ -168,12 +174,15 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.SPLICE_PADDING_MS] = settings.splicePaddingMs.coerceIn(0L, 500L)
             prefs[Keys.LEAD_IN_SILENCE_MS] = settings.leadInSilenceMs.coerceIn(0L, 1000L)
             prefs[Keys.TAIL_CAPTURE_MS] = settings.tailCaptureMs.coerceIn(0L, 800L)
+            prefs[Keys.MIN_HOLD_DURATION_MS] = settings.minHoldDurationMs.coerceIn(0L, 2000L)
+            prefs[Keys.MIN_SPEECH_DURATION_MS] = settings.minSpeechDurationMs.coerceIn(40L, 1000L)
 
             prefs[Keys.PREFERRED_BT_ADDRESS] = settings.preferredBluetoothAddress
             prefs[Keys.ENABLE_HW_NS] = settings.enableHardwareNoiseSuppressor
             prefs[Keys.ENABLE_AEC] = settings.enableEchoCanceler
             prefs[Keys.ENABLE_STT] = settings.enableSpeechToText
             prefs[Keys.ENABLE_AI_FULL_READ] = settings.enableAiFullRead
+            prefs[Keys.PREFER_GOOGLE_TTS] = settings.preferGoogleTts
             prefs[Keys.STT_AUTO_APPROVE_SECONDS] = settings.sttAutoApproveSeconds.coerceIn(0, 20)
             prefs[Keys.NOISE_REDUCTION_LEVEL] = settings.noiseReductionLevel.name
             prefs[Keys.MIC_GAIN_FACTOR] = settings.micGainFactor.coerceIn(1.0f, 6.0f)

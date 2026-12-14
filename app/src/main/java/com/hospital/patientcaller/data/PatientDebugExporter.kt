@@ -30,7 +30,8 @@ object PatientDebugExporter {
         record: PatientCallRecord,
         historyRepository: HistoryRepository,
         settings: AppSettings,
-        appVersionName: String
+        appVersionName: String,
+        reasonNote: String? = null
     ): File = withContext(Dispatchers.IO) {
         val exportDir = File(context.cacheDir, "debug_exports").apply {
             if (!exists()) mkdirs()
@@ -41,8 +42,8 @@ object PatientDebugExporter {
             }
         }
 
-        val timeTag = SimpleDateFormat("HHmmss", Locale.US).format(Date(record.timestampMs))
-        val zipFile = File(exportDir, "debug_${record.id}_$timeTag.zip")
+        val timeTag = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(record.timestampMs))
+        val zipFile = File(exportDir, "debug_$timeTag.zip")
 
         val outputFile = File(record.wavFilePath)
         val rawFile = historyRepository.rawWavFileFor(record.wavFilePath)
@@ -58,9 +59,43 @@ object PatientDebugExporter {
             zos.putNextEntry(ZipEntry("debug_info.json"))
             zos.write(infoJson.toByteArray(Charsets.UTF_8))
             zos.closeEntry()
+            writeReasonEntryIfPresent(
+                zos = zos,
+                reasonNote = reasonNote,
+                appVersionName = appVersionName,
+                contextLine = "Bệnh nhân: ${record.label} (${record.id})"
+            )
         }
 
         zipFile
+    }
+
+    fun writeReasonEntryIfPresent(
+        zos: ZipOutputStream,
+        reasonNote: String?,
+        appVersionName: String,
+        contextLine: String? = null
+    ) {
+        val cleanReason = reasonNote?.trim().orEmpty()
+        if (cleanReason.isEmpty()) return
+
+        val exportedAt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+        val markdown = buildString {
+            appendLine("# Debug Reason")
+            appendLine()
+            appendLine("- **Exported at:** $exportedAt")
+            appendLine("- **App version:** $appVersionName")
+            if (!contextLine.isNullOrBlank()) {
+                appendLine("- **Context:** $contextLine")
+            }
+            appendLine()
+            appendLine("## Ghi chú trải nghiệm")
+            appendLine()
+            appendLine(cleanReason)
+        }
+        zos.putNextEntry(ZipEntry("REASON.md"))
+        zos.write(markdown.toByteArray(Charsets.UTF_8))
+        zos.closeEntry()
     }
 
     private fun addFileToZip(zos: ZipOutputStream, file: File, entryName: String) {

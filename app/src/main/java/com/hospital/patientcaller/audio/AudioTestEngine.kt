@@ -512,11 +512,11 @@ class AudioTestEngine(
             )
         }
 
-        // 3. GAIN & TRIM (hoặc GAIN ở chế độ Nói trực tiếp)
+        // 3. TRIM & GAIN (hoặc GAIN ở chế độ Nói trực tiếp)
         System.arraycopy(workDenoised, 0, workGainTrim, 0, len)
-        PcmAudioProcessor.applyGainInPlace(workGainTrim, 0, len, settings.micGainFactor)
 
         if (lastSourceMode == AudioTestSourceMode.LIVE_INTERCOM) {
+            PcmAudioProcessor.applyGainInPlace(workGainTrim, 0, len, settings.micGainFactor)
             val gainCopy = workGainTrim.copyOf(len)
             list += AudioPipelineStage(
                 id = "gain_live",
@@ -532,7 +532,7 @@ class AudioTestEngine(
             return
         }
 
-        // Record Name mode -> Trim khoảng lặng
+        // Record Name mode -> Cắt khoảng lặng trước khi kích gain để tránh đẩy nhiễu nền vượt ngưỡng trim
         PcmAudioProcessor.findTrimBounds(
             buffer = workGainTrim,
             length = len,
@@ -548,9 +548,9 @@ class AudioTestEngine(
         if (trimLen <= minValid) {
             list += AudioPipelineStage(
                 id = "gain_trim",
-                title = "3. Sau kích Gain & Cắt khoảng lặng",
+                title = "3. Sau cắt khoảng lặng & kích Gain",
                 subtitle = "BỊ CẮT HẾT: Ngưỡng Silence Trim (${settings.silenceTrimThresholdDb.toInt()} dBFS) cao hơn giọng nói!",
-                configTag = "Gain ${String.format("%.1fx", settings.micGainFactor)} • Trim ${settings.silenceTrimThresholdDb.toInt()} dBFS",
+                configTag = "Trim ${settings.silenceTrimThresholdDb.toInt()} dBFS • Gain ${String.format("%.1fx", settings.micGainFactor)}",
                 pcm = ShortArray(0),
                 length = 0,
                 metrics = AudioStageAnalyzer.analyze(workGainTrim, 0, 0),
@@ -561,14 +561,16 @@ class AudioTestEngine(
             return
         }
 
+        PcmAudioProcessor.applyGainInPlace(workGainTrim, trimStart, trimLen, settings.micGainFactor)
+
         val gainTrimCopy = ShortArray(trimLen)
         System.arraycopy(workGainTrim, trimStart, gainTrimCopy, 0, trimLen)
         val removedMs = ((len - trimLen) * 1000L) / PcmAudioProcessor.SAMPLE_RATE
         list += AudioPipelineStage(
             id = "gain_trim",
-            title = "3. Sau kích Gain & Cắt khoảng lặng",
+            title = "3. Sau cắt khoảng lặng & kích Gain",
             subtitle = "Đã cắt ${removedMs}ms khoảng lặng đầu/đuôi",
-            configTag = "Gain ${String.format("%.1fx", settings.micGainFactor)} • Trim ${settings.silenceTrimThresholdDb.toInt()} dBFS",
+            configTag = "Trim ${settings.silenceTrimThresholdDb.toInt()} dBFS • Gain ${String.format("%.1fx", settings.micGainFactor)}",
             pcm = gainTrimCopy,
             length = trimLen,
             metrics = AudioStageAnalyzer.analyze(gainTrimCopy, 0, trimLen),
@@ -799,7 +801,8 @@ class AudioTestEngine(
     suspend fun exportTestZip(
         context: Context,
         settings: AppSettings,
-        appVersionName: String
+        appVersionName: String,
+        reasonNote: String? = null
     ): File = withContext(Dispatchers.IO) {
         val currentStages = _stages.value
         require(currentStages.isNotEmpty()) { "Chưa có dữ liệu thu thử để export." }
@@ -812,8 +815,8 @@ class AudioTestEngine(
             }
         }
 
-        val timeTag = SimpleDateFormat("HHmmss", Locale.US).format(Date())
-        val zipFile = File(exportDir, "audio_lab_$timeTag.zip")
+        val timeTag = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
+        val zipFile = File(exportDir, "debug_${timeTag}_lab.zip")
         val tempWav = File(exportDir, "tmp_stage.wav")
 
         val infoJson = JSONObject().apply {
@@ -878,6 +881,12 @@ class AudioTestEngine(
                 zos.putNextEntry(ZipEntry("test_debug_info.json"))
                 zos.write(infoJson.toByteArray(Charsets.UTF_8))
                 zos.closeEntry()
+                com.hospital.patientcaller.data.PatientDebugExporter.writeReasonEntryIfPresent(
+                    zos = zos,
+                    reasonNote = reasonNote,
+                    appVersionName = appVersionName,
+                    contextLine = "Audio Lab (${lastSourceMode.name}, ${currentStages.size} stages)"
+                )
             }
         } finally {
             runCatching { tempWav.delete() }

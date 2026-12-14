@@ -27,6 +27,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.Locale
@@ -73,7 +75,8 @@ class HybridAnnouncerEngine(
         val wavFilePath: String,
         val recognizedName: String,
         val defaultLabel: String,
-        val useAiVoice: Boolean
+        val useAiVoice: Boolean,
+        val roomIndex: Int = 0
     )
 
     private val _pendingPreview = MutableStateFlow<PendingAnnouncementPreview?>(null)
@@ -127,13 +130,21 @@ class HybridAnnouncerEngine(
 
     private var tts: TextToSpeech? = null
     private var lastRenderedKey: String? = null
+    private var initializedPreferGoogleTts: Boolean? = null
+    private var activeTtsPackage: String? = null
     private var ttsInitDeferred: CompletableDeferred<Boolean>? = null
     private val pendingUtterances = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
+
+    companion object {
+        private const val GOOGLE_TTS_PACKAGE = "com.google.android.tts"
+    }
 
     @Volatile
     private var activeRecord: AudioRecord? = null
     @Volatile
     private var keepCapturingAudio = false
+    @Volatile
+    private var recordingPressStartedAtMs = 0L
     private var captureStartedSignal: CompletableDeferred<Unit>? = null
     private var recordJob: Job? = null
     @Volatile
@@ -147,11 +158,19 @@ class HybridAnnouncerEngine(
         val recordId: String,
         val wavFilePath: String,
         val isReplay: Boolean,
-        val ttsFullText: String? = null
+        val ttsFullText: String? = null,
+        val remainingRepeatsOverride: Int? = null,
+        val skipCallCountIncrement: Boolean = false,
+        val roomIndexOverride: Int? = null
     )
 
+    private val templateMutex = Mutex()
     private val queueLock = Any()
     private val pendingQueue = ArrayDeque<QueuedAnnouncement>()
+    private var isPausedForLive = false
+    private var currentPlayingItem: QueuedAnnouncement? = null
+    private var currentRepetitionIndex = 0
+    private var currentTotalRepeats = 1
 
     /**
      * Lazy init trên Dispatchers.IO (không chạy trên Main Thread lúc mở app).
@@ -159,27 +178,34 @@ class HybridAnnouncerEngine(
     fun ensureInitializedAsync() {
         scope.launch {
             val loadedSettings = settingsRepository.awaitLoaded()
-            ensureTtsReady()
+            ensureTtsReady(loadedSettings.preferGoogleTts)
             ensureTemplatesRendered(loadedSettings)
         }
     }
 
-    private suspend fun ensureTtsReady(): Boolean {
-        if (_isTtsReady.value && tts != null) return true
-        ttsInitDeferred?.let { return it.await() }
+    private fun isGoogleTtsInstalled(): Boolean {
+        return runCatching {
+            context.packageManager.getPackageInfo(GOOGLE_TTS_PACKAGE, 0)
+            true
+        }.getOrDefault(false)
+    }
 
+    private suspend fun createAndInitTts(enginePackage: String?): Boolean {
         val deferred = CompletableDeferred<Boolean>()
         ttsInitDeferred = deferred
-
-        tts = TextToSpeech(context) { status ->
+        lateinit var instance: TextToSpeech
+        val listener = TextToSpeech.OnInitListener { status ->
             if (status == TextToSpeech.SUCCESS) {
                 val viLocale = Locale("vi", "VN")
-                val langRes = tts?.setLanguage(viLocale)
+                val langRes = instance.setLanguage(viLocale)
                 if (langRes == TextToSpeech.LANG_MISSING_DATA || langRes == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    AppLogger.warn("HybridTTS", "Máy thiếu gói giọng Tiếng Việt (vi-VN), dùng ngôn ngữ mặc định")
-                    tts?.setLanguage(Locale.getDefault())
+                    AppLogger.warn(
+                        "HybridTTS",
+                        "Engine ${enginePackage ?: "default"} thiếu gói Tiếng Việt (vi-VN), dùng ngôn ngữ mặc định"
+                    )
+                    instance.setLanguage(Locale.getDefault())
                 }
-                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                instance.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
                     override fun onDone(utteranceId: String?) {
                         utteranceId?.let { pendingUtterances.remove(it)?.complete(true) }
@@ -195,27 +221,71 @@ class HybridAnnouncerEngine(
                         utteranceId?.let { pendingUtterances.remove(it)?.complete(false) }
                     }
                 })
+                tts = instance
+                activeTtsPackage = enginePackage ?: instance.defaultEngine
                 _isTtsReady.value = true
+                AppLogger.info("HybridTTS", "Khởi tạo TTS thành công: engine=$activeTtsPackage")
                 deferred.complete(true)
             } else {
-                AppLogger.error("HybridTTS", "TextToSpeech khởi tạo thất bại (status=$status)")
-                _isTtsReady.value = false
+                AppLogger.warn("HybridTTS", "TextToSpeech (${enginePackage ?: "default"}) thất bại (status=$status)")
+                runCatching { instance.shutdown() }
                 deferred.complete(false)
             }
+        }
+        instance = if (enginePackage != null) {
+            TextToSpeech(context, listener, enginePackage)
+        } else {
+            TextToSpeech(context, listener)
         }
         return deferred.await()
     }
 
-    suspend fun ensureTemplatesRendered(settings: AppSettings) {
+    private suspend fun ensureTtsReady(
+        preferGoogleTts: Boolean = settingsRepository.settingsFlow.value.preferGoogleTts
+    ): Boolean {
+        if (_isTtsReady.value && tts != null && initializedPreferGoogleTts == preferGoogleTts) {
+            return true
+        }
+        if (tts != null && initializedPreferGoogleTts != preferGoogleTts) {
+            runCatching {
+                tts?.stop()
+                tts?.shutdown()
+            }
+            tts = null
+            _isTtsReady.value = false
+            ttsInitDeferred = null
+            lastRenderedKey = null
+            activeTtsPackage = null
+        } else {
+            ttsInitDeferred?.let { return it.await() }
+        }
+
+        initializedPreferGoogleTts = preferGoogleTts
+        val wantGoogle = preferGoogleTts && isGoogleTtsInstalled()
+        if (wantGoogle && createAndInitTts(GOOGLE_TTS_PACKAGE)) {
+            return true
+        }
+        val ok = createAndInitTts(null)
+        if (!ok) {
+            _isTtsReady.value = false
+            ttsInitDeferred = null
+        }
+        return ok
+    }
+
+    suspend fun ensureTemplatesRendered(settings: AppSettings) = templateMutex.withLock {
         val effectiveSuffix = settings.effectiveSuffixText()
-        val key = "${settings.prefixText}|$effectiveSuffix|${settings.ttsSpeechRate}|${settings.ttsPitch}|${settings.enableVoiceNormalization}|${settings.targetRmsDb}|${settings.nameEmphasisDb}"
+        val key = "${settings.prefixText}|$effectiveSuffix|${settings.ttsSpeechRate}|${settings.ttsPitch}|${settings.enableVoiceNormalization}|${settings.targetRmsDb}|${settings.nameEmphasisDb}|${settings.preferGoogleTts}"
         if (lastRenderedKey == null && ttsKeyFile.exists()) {
             lastRenderedKey = runCatching { ttsKeyFile.readText() }.getOrNull()
         }
 
-        val cacheValid = lastRenderedKey == key && prefixFile.exists() && suffixFile.exists()
+        val cacheValid = lastRenderedKey == key &&
+            initializedPreferGoogleTts == settings.preferGoogleTts &&
+            prefixFile.exists() &&
+            suffixFile.exists()
         if (!cacheValid) {
-            if (ensureTtsReady()) {
+            if (ensureTtsReady(settings.preferGoogleTts)) {
                 val engine = tts ?: return
                 engine.setSpeechRate(settings.ttsSpeechRate)
                 engine.setPitch(settings.ttsPitch)
@@ -264,6 +334,7 @@ class HybridAnnouncerEngine(
         } else {
             0
         }
+        Unit
     }
 
     private suspend fun synthesizeBlocking(
@@ -274,7 +345,12 @@ class HybridAnnouncerEngine(
     ): Boolean {
         val deferred = CompletableDeferred<Boolean>()
         pendingUtterances[utteranceId] = deferred
-        val res = engine.synthesizeToFile(text, null, outFile, utteranceId)
+        val spokenText = if (activeTtsPackage == GOOGLE_TTS_PACKAGE) {
+            text
+        } else {
+            text.lowercase(Locale("vi", "VN"))
+        }
+        val res = engine.synthesizeToFile(spokenText, null, outFile, utteranceId)
         if (res != TextToSpeech.SUCCESS) {
             pendingUtterances.remove(utteranceId)
             AppLogger.error("HybridTTS", "synthesizeToFile thất bại cho '$text' (code=$res)")
@@ -291,9 +367,9 @@ class HybridAnnouncerEngine(
     @SuppressLint("MissingPermission")
     fun startRecordingName() {
         if (_isRecordingName.value || recordJob?.isActive == true) return
-        stopPlayback()
         clearStatusMessage()
         recordedSampleCount = 0
+        recordingPressStartedAtMs = System.currentTimeMillis()
         synchronized(splitMarkersLock) {
             splitSampleMarkers.clear()
             _batchSplitCount.value = 0
@@ -475,10 +551,28 @@ class HybridAnnouncerEngine(
 
     fun stopRecordingAndAnnounce() {
         if (!_isRecordingName.value && recordJob?.isActive != true) return
+        val holdDurationMs = System.currentTimeMillis() - recordingPressStartedAtMs
         _isRecordingName.value = false
 
         scope.launch {
             val settings = settingsRepository.awaitLoaded()
+            if (holdDurationMs < settings.minHoldDurationMs) {
+                keepCapturingAudio = false
+                _micRmsNormalized.value = 0f
+                synchronized(splitMarkersLock) {
+                    splitSampleMarkers.clear()
+                    _batchSplitCount.value = 0
+                }
+                runCatching { activeRecord?.stop() }
+                recordJob?.cancel()
+                recordedSampleCount = 0
+                emitStatus("Nhấn giữ quá ngắn.")
+                AppLogger.warn(
+                    "HybridRecord",
+                    "Hủy lượt thu vì giữ quá ngắn (${holdDurationMs}ms < ${settings.minHoldDurationMs}ms)"
+                )
+                return@launch
+            }
             // Đợi AudioRecord khởi động xong (tránh trường hợp nói tên ngắn 2 chữ như "Lê Phát" bị hụt do HAL warmup)
             withTimeoutOrNull(1500L) { captureStartedSignal?.await() }
             // Thu thêm một khoảng ngắn sau khi buông tay để âm cuối không bị cắt ngang
@@ -509,14 +603,7 @@ class HybridAnnouncerEngine(
                 return@launch
             }
 
-            // Kích gain tạm thời để phát hiện tiếng nói rõ hơn khi trim, sau đó chuẩn hóa về targetRmsDb
-            PcmAudioProcessor.applyGainInPlace(
-                buffer = recordBuffer,
-                offset = 0,
-                length = totalRecorded,
-                gainFactor = settings.micGainFactor
-            )
-
+            // Cắt khoảng lặng trước khi kích gain để tránh micGainFactor đẩy nhiễu nền vượt ngưỡng trim
             PcmAudioProcessor.findTrimBounds(
                 buffer = recordBuffer,
                 length = totalRecorded,
@@ -526,7 +613,8 @@ class HybridAnnouncerEngine(
             )
             val trimStart = trimBounds[0]
             val trimLength = trimBounds[1] - trimStart
-            if (trimLength <= PcmAudioProcessor.SAMPLE_RATE / 25) {
+            val minSpeechSamples = ((PcmAudioProcessor.SAMPLE_RATE * settings.minSpeechDurationMs.coerceIn(40L, 1000L)) / 1000L).toInt()
+            if (trimLength <= minSpeechSamples) {
                 emitStatus("Không phát hiện giọng nói.")
                 AppLogger.warn(
                     "HybridRecord",
@@ -534,6 +622,13 @@ class HybridAnnouncerEngine(
                 )
                 return@launch
             }
+
+            PcmAudioProcessor.applyGainInPlace(
+                buffer = recordBuffer,
+                offset = trimStart,
+                length = trimLength,
+                gainFactor = settings.micGainFactor
+            )
 
             if (settings.enableVoiceNormalization) {
                 val boostedVoiceTargetDb = (settings.targetRmsDb + settings.nameEmphasisDb * 0.5f).coerceAtMost(-5f)
@@ -663,12 +758,6 @@ class HybridAnnouncerEngine(
                 if (segLen <= PcmAudioProcessor.SAMPLE_RATE / 25) continue
 
                 System.arraycopy(recordBuffer, segStart, segmentWorkBuffer, 0, segLen)
-                PcmAudioProcessor.applyGainInPlace(
-                    buffer = segmentWorkBuffer,
-                    offset = 0,
-                    length = segLen,
-                    gainFactor = settings.micGainFactor
-                )
                 PcmAudioProcessor.findTrimBounds(
                     buffer = segmentWorkBuffer,
                     length = segLen,
@@ -678,7 +767,15 @@ class HybridAnnouncerEngine(
                 )
                 val trimStart = trimBounds[0]
                 val trimLength = trimBounds[1] - trimStart
-                if (trimLength <= PcmAudioProcessor.SAMPLE_RATE / 25) continue
+                val minSpeechSamples = ((PcmAudioProcessor.SAMPLE_RATE * settings.minSpeechDurationMs.coerceIn(40L, 1000L)) / 1000L).toInt()
+                if (trimLength <= minSpeechSamples) continue
+
+                PcmAudioProcessor.applyGainInPlace(
+                    buffer = segmentWorkBuffer,
+                    offset = trimStart,
+                    length = trimLength,
+                    gainFactor = settings.micGainFactor
+                )
 
                 if (settings.enableVoiceNormalization) {
                     val boostedVoiceTargetDb = (settings.targetRmsDb + settings.nameEmphasisDb * 0.5f).coerceAtMost(-5f)
@@ -749,7 +846,8 @@ class HybridAnnouncerEngine(
                     wavFilePath = wavFile.absolutePath,
                     recognizedName = recognized,
                     defaultLabel = record.label,
-                    useAiVoice = settings.enableAiFullRead && recognized.isNotBlank()
+                    useAiVoice = settings.enableAiFullRead && recognized.isNotBlank(),
+                    roomIndex = settings.selectedRoomIndex
                 )
             }
         } finally {
@@ -777,7 +875,8 @@ class HybridAnnouncerEngine(
                         recordId = item.callId,
                         wavFilePath = item.wavFilePath,
                         isReplay = false,
-                        ttsFullText = if (item.useAiVoice && cleanName.isNotEmpty()) cleanName else null
+                        ttsFullText = if (item.useAiVoice && cleanName.isNotEmpty()) cleanName else null,
+                        roomIndexOverride = item.roomIndex
                     )
                 )
             }
@@ -894,158 +993,15 @@ class HybridAnnouncerEngine(
             }
             pendingQueue.addLast(item)
             _queuedIds.value = pendingQueue.map { it.recordId }.toSet()
-            if (playbackJob?.isActive != true) {
+            if (!isPausedForLive && playbackJob?.isActive != true) {
                 playbackJob = scope.launch { processQueueLoop() }
             }
         }
     }
 
     private suspend fun processQueueLoop() {
-        while (playbackJobActive()) {
-            val next = synchronized(queueLock) {
-                if (pendingQueue.isEmpty()) null
-                else {
-                    val popped = pendingQueue.removeFirst()
-                    _queuedIds.value = pendingQueue.map { it.recordId }.toSet()
-                    popped
-                }
-            } ?: break
-
-            val settings = settingsRepository.awaitLoaded()
-            val repeatCount = if (next.isReplay) 1 else settings.repeatCount.coerceIn(1, 5)
-            val itemJob = synchronized(queueLock) {
-                _activePlayingId.value = next.recordId
-                scope.launch(start = CoroutineStart.LAZY) {
-                    try {
-                        if (next.isReplay) {
-                            historyRepository.incrementCallCount(next.recordId)
-                        }
-                        if (!next.ttsFullText.isNullOrBlank()) {
-                            playFullAiInternal(
-                                callId = next.recordId,
-                                fullText = next.ttsFullText,
-                                settings = settings,
-                                repeatCount = repeatCount
-                            )
-                        } else {
-                            val file = File(next.wavFilePath)
-                            if (!file.exists()) {
-                                emitStatus("Không tìm thấy file ghi âm.")
-                                AppLogger.error("HybridReplay", "Thiếu file WAV: ${next.wavFilePath}")
-                                return@launch
-                            }
-                            val loadedSamples = PcmAudioProcessor.readWavIntoBuffer(
-                                file = file,
-                                outBuffer = replayBuffer,
-                                targetSampleRate = PcmAudioProcessor.SAMPLE_RATE
-                            )
-                            if (loadedSamples <= 0) {
-                                emitStatus("File ghi âm rỗng.")
-                                AppLogger.warn("HybridReplay", "File WAV rỗng: ${next.wavFilePath}")
-                                return@launch
-                            }
-                            playSplicedInternal(
-                                nameBuffer = replayBuffer,
-                                nameOffset = 0,
-                                nameLength = loadedSamples,
-                                settings = settings,
-                                repeatCount = repeatCount
-                            )
-                        }
-                    } finally {
-                        synchronized(queueLock) {
-                            if (_activePlayingId.value == next.recordId) {
-                                _activePlayingId.value = null
-                            }
-                            if (currentItemJob == coroutineContext[Job]) {
-                                currentItemJob = null
-                            }
-                        }
-                    }
-                }.also { currentItemJob = it }
-            }
-            itemJob.start()
-            itemJob.join()
-
-            val hasMore = synchronized(queueLock) { pendingQueue.isNotEmpty() }
-            if (hasMore && playbackJobActive()) {
-                delay(settings.repeatIntervalMs)
-            }
-        }
-    }
-
-    private suspend fun playFullAiInternal(
-        callId: String,
-        fullText: String,
-        settings: AppSettings,
-        repeatCount: Int
-    ) {
-        if (!ensureTtsReady()) {
-            emitStatus("TTS chưa sẵn sàng.")
-            return
-        }
-        val engine = tts ?: return
-        val nameSpeechRate = (settings.ttsSpeechRate * 0.85f).coerceIn(0.5f, 2.0f)
-        engine.setSpeechRate(nameSpeechRate)
-        engine.setPitch(settings.ttsPitch)
-
-        val tempFile = File(context.cacheDir, "tts_name_$callId.wav")
-        val ok = try {
-            synthesizeBlocking(engine, fullText, tempFile, "utt_name_$callId")
-        } finally {
-            engine.setSpeechRate(settings.ttsSpeechRate)
-        }
-        if (!ok || !tempFile.exists()) {
-            emitStatus("Không thể tổng hợp giọng AI.")
-            runCatching { tempFile.delete() }
-            return
-        }
-
-        val loadedSamples = PcmAudioProcessor.readWavIntoBuffer(
-            file = tempFile,
-            outBuffer = replayBuffer,
-            targetSampleRate = PcmAudioProcessor.SAMPLE_RATE
-        )
-        runCatching { tempFile.delete() }
-        if (loadedSamples <= 0) return
-
-        // Nhấn mạnh tên bệnh nhân theo cấu hình nameEmphasisDb
-        if (settings.enableVoiceNormalization) {
-            val boostedTargetDb = (settings.targetRmsDb + settings.nameEmphasisDb * 0.5f).coerceAtMost(-5f)
-            PcmAudioProcessor.normalizeRmsInPlace(replayBuffer, 0, loadedSamples, boostedTargetDb)
-        }
-        PcmAudioProcessor.applyEdgeFadeInPlace(
-            buffer = replayBuffer,
-            offset = 0,
-            length = loadedSamples,
-            sampleRate = PcmAudioProcessor.SAMPLE_RATE
-        )
-
-        playSplicedInternal(
-            nameBuffer = replayBuffer,
-            nameOffset = 0,
-            nameLength = loadedSamples,
-            settings = settings,
-            repeatCount = repeatCount
-        )
-    }
-
-    private suspend fun playSplicedInternal(
-        nameBuffer: ShortArray,
-        nameOffset: Int,
-        nameLength: Int,
-        settings: AppSettings,
-        repeatCount: Int
-    ) {
-        ensureTemplatesRendered(settings)
-
-        val paddingSamples = ((settings.splicePaddingMs * PcmAudioProcessor.SAMPLE_RATE) / 1000L)
-            .toInt()
-            .coerceIn(0, silenceBuffer.size)
-
-        val leadInSamples = ((settings.leadInSilenceMs * PcmAudioProcessor.SAMPLE_RATE) / 1000L)
-            .toInt()
-            .coerceIn(0, silenceBuffer.size)
+        val initialSettings = settingsRepository.awaitLoaded()
+        ensureTemplatesRendered(initialSettings)
 
         val minTrackBytes = AudioTrack.getMinBufferSize(
             PcmAudioProcessor.SAMPLE_RATE,
@@ -1056,7 +1012,6 @@ class HybridAnnouncerEngine(
         var audioTrack: AudioTrack? = null
         var limiter: DynamicsProcessing? = null
         var totalFramesWritten = 0
-        var cancelledByUser = false
 
         try {
             audioTrack = AudioTrack.Builder()
@@ -1083,66 +1038,131 @@ class HybridAnnouncerEngine(
                 return
             }
 
-            bluetoothRouter.applyPreferredDevice(audioTrack, settings.preferredBluetoothAddress)
-            limiter = PcmAudioProcessor.attachLimiter(audioTrack.audioSessionId, settings)
+            bluetoothRouter.applyPreferredDevice(audioTrack, initialSettings.preferredBluetoothAddress)
+            limiter = PcmAudioProcessor.attachLimiter(audioTrack.audioSessionId, initialSettings)
 
             _isPlayingAnnouncement.value = true
             audioTrack.play()
 
-            // Lead-in silence để loa Bluetooth kịp "thức" trước chữ đầu tiên
+            // Lead-in silence 1 lần duy nhất lúc đánh thức loa Bluetooth cho cả hàng đợi
+            val leadInSamples = ((initialSettings.leadInSilenceMs * PcmAudioProcessor.SAMPLE_RATE) / 1000L)
+                .toInt()
+                .coerceIn(0, silenceBuffer.size)
             if (leadInSamples > 0) {
-                totalFramesWritten += writeChunked(audioTrack, silenceBuffer, 0, leadInSamples)
-            }
-
-            val repeats = repeatCount.coerceIn(1, 5)
-            for (i in 0 until repeats) {
-                if (!itemPlaybackActive()) {
-                    cancelledByUser = true
-                    break
-                }
-
-                if (prefixSampleCount > 0) {
-                    totalFramesWritten += writeChunked(audioTrack, prefixBuffer, 0, prefixSampleCount)
-                }
-                if (paddingSamples > 0 && prefixSampleCount > 0) {
-                    totalFramesWritten += writeChunked(audioTrack, silenceBuffer, 0, paddingSamples)
-                }
-
-                totalFramesWritten += writeChunked(audioTrack, nameBuffer, nameOffset, nameLength)
-
-                if (paddingSamples > 0 && suffixSampleCount > 0) {
-                    totalFramesWritten += writeChunked(audioTrack, silenceBuffer, 0, paddingSamples)
-                }
-                if (suffixSampleCount > 0) {
-                    totalFramesWritten += writeChunked(audioTrack, suffixBuffer, 0, suffixSampleCount)
-                }
-
-                if (i < repeats - 1 && itemPlaybackActive()) {
-                    delay(settings.repeatIntervalMs)
+                totalFramesWritten += writeChunked(audioTrack, silenceBuffer, 0, leadInSamples) {
+                    playbackJobActive()
                 }
             }
 
-            if (!cancelledByUser && itemPlaybackActive()) {
+            while (playbackJobActive()) {
+                val next = synchronized(queueLock) {
+                    if (pendingQueue.isEmpty()) null
+                    else {
+                        val popped = pendingQueue.removeFirst()
+                        _queuedIds.value = pendingQueue.map { it.recordId }.toSet()
+                        popped
+                    }
+                } ?: break
+
+                val settings = settingsRepository.awaitLoaded()
+                val repeatCount = next.remainingRepeatsOverride
+                    ?: if (next.isReplay) 1 else settings.repeatCount.coerceIn(1, 5)
+                var itemCancelled = false
+
+                val itemJob = synchronized(queueLock) {
+                    _activePlayingId.value = next.recordId
+                    currentPlayingItem = next
+                    currentRepetitionIndex = 0
+                    currentTotalRepeats = repeatCount
+                    scope.launch(start = CoroutineStart.LAZY) {
+                        try {
+                            if (next.isReplay && !next.skipCallCountIncrement) {
+                                historyRepository.incrementCallCount(next.recordId)
+                            }
+                            val effectiveSettings = if (next.roomIndexOverride != null && settings.roomPresets.isNotEmpty()) {
+                                settings.copy(selectedRoomIndex = next.roomIndexOverride.coerceIn(0, settings.roomPresets.lastIndex))
+                            } else {
+                                settings
+                            }
+                            val nameLength = if (!next.ttsFullText.isNullOrBlank()) {
+                                synthesizeAiNameToReplayBuffer(next.recordId, next.ttsFullText, effectiveSettings)
+                            } else {
+                                loadWavToReplayBuffer(next.wavFilePath)
+                            }
+                            if (nameLength <= 0) return@launch
+
+                            totalFramesWritten += writeSplicedItemToTrack(
+                                track = audioTrack,
+                                nameBuffer = replayBuffer,
+                                nameOffset = 0,
+                                nameLength = nameLength,
+                                settings = effectiveSettings,
+                                repeatCount = repeatCount
+                            )
+                        } catch (e: Exception) {
+                            if (e is kotlinx.coroutines.CancellationException) {
+                                itemCancelled = true
+                            } else {
+                                emitStatus(e.message ?: "Lỗi phát thông báo")
+                                AppLogger.error("HybridPlay", "Lỗi phát thông báo", e)
+                            }
+                        } finally {
+                            synchronized(queueLock) {
+                                if (_activePlayingId.value == next.recordId) {
+                                    _activePlayingId.value = null
+                                }
+                                if (currentPlayingItem?.recordId == next.recordId) {
+                                    currentPlayingItem = null
+                                }
+                                if (currentItemJob == coroutineContext[Job]) {
+                                    currentItemJob = null
+                                }
+                            }
+                        }
+                    }.also { currentItemJob = it }
+                }
+                itemJob.start()
+                itemJob.join()
+
+                if (itemCancelled && playbackJobActive()) {
+                    // Cắt ngang ngay âm thanh của bệnh nhân đã vào nhưng giữ kết nối AudioTrack liên tục
+                    runCatching {
+                        audioTrack.pause()
+                        audioTrack.flush()
+                        audioTrack.play()
+                    }
+                    totalFramesWritten = 0
+                }
+
+                val hasMore = synchronized(queueLock) { pendingQueue.isNotEmpty() }
+                if (hasMore && playbackJobActive()) {
+                    // Ghi khoảng lặng PCM thay vì delay() để loa Bluetooth không bị ngủ giữa các bệnh nhân
+                    totalFramesWritten += writeSilenceMs(audioTrack, settings.repeatIntervalMs) {
+                        playbackJobActive()
+                    }
+                }
+            }
+
+            if (playbackJobActive() && totalFramesWritten > 0) {
                 PcmAudioProcessor.awaitPlaybackDrained(
                     track = audioTrack,
                     totalFramesWritten = totalFramesWritten,
                     sampleRate = PcmAudioProcessor.SAMPLE_RATE,
-                    isCancelled = { !itemPlaybackActive() }
+                    isCancelled = { !playbackJobActive() }
                 )
             }
         } catch (e: Exception) {
             if (e !is kotlinx.coroutines.CancellationException) {
-                emitStatus(e.message ?: "Lỗi phát thông báo")
-                AppLogger.error("HybridPlay", "Lỗi phát thông báo", e)
-            } else {
-                cancelledByUser = true
+                emitStatus(e.message ?: "Lỗi phát hàng đợi")
+                AppLogger.error("HybridPlay", "Lỗi phát hàng đợi", e)
             }
         } finally {
             _isPlayingAnnouncement.value = false
+            _activePlayingId.value = null
             runCatching { limiter?.release() }
             runCatching {
                 audioTrack?.let { track ->
-                    if (cancelledByUser || !itemPlaybackActive()) {
+                    if (!playbackJobActive()) {
                         track.pause()
                         track.flush()
                     } else {
@@ -1154,15 +1174,149 @@ class HybridAnnouncerEngine(
         }
     }
 
+    private suspend fun synthesizeAiNameToReplayBuffer(
+        callId: String,
+        patientName: String,
+        settings: AppSettings
+    ): Int {
+        if (!ensureTtsReady(settings.preferGoogleTts)) {
+            emitStatus("TTS chưa sẵn sàng.")
+            return 0
+        }
+        val engine = tts ?: return 0
+        val nameSpeechRate = (settings.ttsSpeechRate * 0.85f).coerceIn(0.5f, 2.0f)
+        engine.setSpeechRate(nameSpeechRate)
+        engine.setPitch(settings.ttsPitch)
+
+        val tempFile = File(context.cacheDir, "tts_name_$callId.wav")
+        val ok = try {
+            synthesizeBlocking(engine, patientName, tempFile, "utt_name_$callId")
+        } finally {
+            engine.setSpeechRate(settings.ttsSpeechRate)
+        }
+        if (!ok || !tempFile.exists()) {
+            emitStatus("Không thể tổng hợp giọng AI.")
+            runCatching { tempFile.delete() }
+            return 0
+        }
+
+        val loadedSamples = PcmAudioProcessor.readWavIntoBuffer(
+            file = tempFile,
+            outBuffer = replayBuffer,
+            targetSampleRate = PcmAudioProcessor.SAMPLE_RATE
+        )
+        runCatching { tempFile.delete() }
+        if (loadedSamples <= 0) return 0
+
+        if (settings.enableVoiceNormalization) {
+            val boostedTargetDb = (settings.targetRmsDb + settings.nameEmphasisDb * 0.5f).coerceAtMost(-5f)
+            PcmAudioProcessor.normalizeRmsInPlace(replayBuffer, 0, loadedSamples, boostedTargetDb)
+        }
+        PcmAudioProcessor.applyEdgeFadeInPlace(
+            buffer = replayBuffer,
+            offset = 0,
+            length = loadedSamples,
+            sampleRate = PcmAudioProcessor.SAMPLE_RATE
+        )
+        return loadedSamples
+    }
+
+    private fun loadWavToReplayBuffer(wavFilePath: String): Int {
+        val file = File(wavFilePath)
+        if (!file.exists()) {
+            emitStatus("Không tìm thấy file ghi âm.")
+            AppLogger.error("HybridReplay", "Thiếu file WAV: $wavFilePath")
+            return 0
+        }
+        val loadedSamples = PcmAudioProcessor.readWavIntoBuffer(
+            file = file,
+            outBuffer = replayBuffer,
+            targetSampleRate = PcmAudioProcessor.SAMPLE_RATE
+        )
+        if (loadedSamples <= 0) {
+            emitStatus("File ghi âm rỗng.")
+            AppLogger.warn("HybridReplay", "File WAV rỗng: $wavFilePath")
+            return 0
+        }
+        return loadedSamples
+    }
+
+    private suspend fun writeSplicedItemToTrack(
+        track: AudioTrack,
+        nameBuffer: ShortArray,
+        nameOffset: Int,
+        nameLength: Int,
+        settings: AppSettings,
+        repeatCount: Int
+    ): Int {
+        ensureTemplatesRendered(settings)
+        val paddingSamples = ((settings.splicePaddingMs * PcmAudioProcessor.SAMPLE_RATE) / 1000L)
+            .toInt()
+            .coerceIn(0, silenceBuffer.size)
+
+        var framesWritten = 0
+        val repeats = repeatCount.coerceIn(1, 5)
+        for (i in 0 until repeats) {
+            if (!itemPlaybackActive()) break
+            synchronized(queueLock) {
+                currentRepetitionIndex = i
+            }
+
+            if (prefixSampleCount > 0) {
+                framesWritten += writeChunked(track, prefixBuffer, 0, prefixSampleCount)
+            }
+            if (paddingSamples > 0 && prefixSampleCount > 0) {
+                framesWritten += writeChunked(track, silenceBuffer, 0, paddingSamples)
+            }
+
+            framesWritten += writeChunked(track, nameBuffer, nameOffset, nameLength)
+
+            if (paddingSamples > 0 && suffixSampleCount > 0) {
+                framesWritten += writeChunked(track, silenceBuffer, 0, paddingSamples)
+            }
+            if (suffixSampleCount > 0) {
+                framesWritten += writeChunked(track, suffixBuffer, 0, suffixSampleCount)
+            }
+
+            if (i < repeats - 1 && itemPlaybackActive()) {
+                framesWritten += writeSilenceMs(track, settings.repeatIntervalMs) { itemPlaybackActive() }
+            }
+        }
+        return framesWritten
+    }
+
+    private fun writeSilenceMs(
+        track: AudioTrack,
+        durationMs: Long,
+        keepGoing: () -> Boolean
+    ): Int {
+        var remaining = ((durationMs.coerceAtLeast(0L) * PcmAudioProcessor.SAMPLE_RATE) / 1000L).toInt()
+        var total = 0
+        while (remaining > 0 && keepGoing()) {
+            val len = min(remaining, silenceBuffer.size)
+            val written = writeChunked(track, silenceBuffer, 0, len, keepGoing)
+            total += written
+            if (written < len) break
+            remaining -= written
+        }
+        return total
+    }
+
     private fun playbackJobActive(): Boolean = playbackJob?.isActive == true
 
     private fun itemPlaybackActive(): Boolean =
         playbackJobActive() && currentItemJob?.isActive == true
 
-    private fun writeChunked(track: AudioTrack, data: ShortArray, offset: Int, length: Int): Int {
+    private fun writeChunked(
+        track: AudioTrack,
+        data: ShortArray,
+        offset: Int,
+        length: Int,
+        keepGoing: () -> Boolean = { itemPlaybackActive() }
+    ): Int {
         var written = 0
         val chunk = 1024
-        while (written < length && itemPlaybackActive()) {
+        while (written < length && keepGoing()) {
             val count = min(chunk, length - written)
             val res = track.write(data, offset + written, count)
             if (res <= 0) {
@@ -1189,12 +1343,57 @@ class HybridAnnouncerEngine(
         jobToCancel?.cancel()
     }
 
+    /**
+     * Tạm dừng hàng đợi khi người dùng bấm "Nói trực tiếp":
+     * giữ nguyên phần lặp còn lại của câu đang đọc dở (ví dụ đang đọc lần 2 thì chỉ lặp lại đúng lần 2)
+     * và giữ toàn bộ hàng đợi phía sau để phát tiếp sau khi nói trực tiếp xong.
+     */
+    suspend fun pauseForLiveIntercomAndWait() {
+        val jobToAwait: Job?
+        val itemToCancel: Job?
+        synchronized(queueLock) {
+            isPausedForLive = true
+            val current = currentPlayingItem
+            if (current != null && playbackJob?.isActive == true) {
+                val remaining = (currentTotalRepeats - currentRepetitionIndex).coerceAtLeast(1)
+                pendingQueue.addFirst(
+                    current.copy(
+                        remainingRepeatsOverride = remaining,
+                        skipCallCountIncrement = true
+                    )
+                )
+                _queuedIds.value = pendingQueue.map { it.recordId }.toSet()
+            }
+            currentPlayingItem = null
+            _activePlayingId.value = null
+            itemToCancel = currentItemJob
+            currentItemJob = null
+            jobToAwait = playbackJob
+            playbackJob = null
+        }
+        itemToCancel?.cancel()
+        jobToAwait?.cancel()
+        withTimeoutOrNull(500L) { jobToAwait?.join() }
+        _isPlayingAnnouncement.value = false
+    }
+
+    fun resumeAfterLiveIntercom() {
+        synchronized(queueLock) {
+            isPausedForLive = false
+            if (pendingQueue.isNotEmpty() && playbackJob?.isActive != true) {
+                playbackJob = scope.launch { processQueueLoop() }
+            }
+        }
+    }
+
     fun stopPlayback() {
         val itemJobToCancel: Job?
         synchronized(queueLock) {
+            isPausedForLive = false
             pendingQueue.clear()
             _queuedIds.value = emptySet()
             _activePlayingId.value = null
+            currentPlayingItem = null
             itemJobToCancel = currentItemJob
             currentItemJob = null
         }
