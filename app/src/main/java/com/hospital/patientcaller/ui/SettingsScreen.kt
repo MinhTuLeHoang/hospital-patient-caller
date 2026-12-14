@@ -422,6 +422,13 @@ fun SettingsScreen(
                     onCheckedChange = { draft = draft.copy(enableAiFullRead = it) }
                 )
 
+                SwitchSetting(
+                    title = "Ưu tiên giọng Google (tránh lỗi đọc Samsung)",
+                    help = SettingHelpCatalog.preferGoogleTts,
+                    checked = draft.preferGoogleTts,
+                    onCheckedChange = { draft = draft.copy(preferGoogleTts = it) }
+                )
+
                 IntSliderSetting(
                     title = "Thời gian chờ duyệt AI (0 = đọc ngay)",
                     help = SettingHelpCatalog.sttAutoApprove,

@@ -38,12 +38,15 @@ object SettingsJsonSerializer {
             put("splicePaddingMs", settings.splicePaddingMs)
             put("leadInSilenceMs", settings.leadInSilenceMs)
             put("tailCaptureMs", settings.tailCaptureMs)
+            put("minHoldDurationMs", settings.minHoldDurationMs)
+            put("minSpeechDurationMs", settings.minSpeechDurationMs)
 
             put("preferredBluetoothAddress", settings.preferredBluetoothAddress)
             put("enableHardwareNoiseSuppressor", settings.enableHardwareNoiseSuppressor)
             put("enableEchoCanceler", settings.enableEchoCanceler)
             put("enableSpeechToText", settings.enableSpeechToText)
             put("enableAiFullRead", settings.enableAiFullRead)
+            put("preferGoogleTts", settings.preferGoogleTts)
             put("sttAutoApproveSeconds", settings.sttAutoApproveSeconds)
             put("noiseReductionLevel", settings.noiseReductionLevel.name)
             put("micGainFactor", settings.micGainFactor.toDouble())
@@ -102,12 +105,15 @@ object SettingsJsonSerializer {
             splicePaddingMs = obj.optLong("splicePaddingMs", d.splicePaddingMs).coerceIn(0L, 500L),
             leadInSilenceMs = obj.optLong("leadInSilenceMs", d.leadInSilenceMs).coerceIn(0L, 1000L),
             tailCaptureMs = obj.optLong("tailCaptureMs", d.tailCaptureMs).coerceIn(0L, 800L),
+            minHoldDurationMs = obj.optLong("minHoldDurationMs", d.minHoldDurationMs).coerceIn(0L, 2000L),
+            minSpeechDurationMs = obj.optLong("minSpeechDurationMs", d.minSpeechDurationMs).coerceIn(40L, 1000L),
 
             preferredBluetoothAddress = obj.optString("preferredBluetoothAddress", d.preferredBluetoothAddress),
             enableHardwareNoiseSuppressor = obj.optBoolean("enableHardwareNoiseSuppressor", d.enableHardwareNoiseSuppressor),
             enableEchoCanceler = obj.optBoolean("enableEchoCanceler", d.enableEchoCanceler),
             enableSpeechToText = obj.optBoolean("enableSpeechToText", d.enableSpeechToText),
             enableAiFullRead = obj.optBoolean("enableAiFullRead", d.enableAiFullRead),
+            preferGoogleTts = obj.optBoolean("preferGoogleTts", d.preferGoogleTts),
             sttAutoApproveSeconds = obj.optInt("sttAutoApproveSeconds", d.sttAutoApproveSeconds).coerceIn(0, 20),
             noiseReductionLevel = obj.optString("noiseReductionLevel", d.noiseReductionLevel.name)
                 .let { name -> runCatching { NoiseReductionLevel.valueOf(name) }.getOrNull() }

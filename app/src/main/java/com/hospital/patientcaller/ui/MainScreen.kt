@@ -431,6 +431,7 @@ fun MainScreen(
                 ThumbZoneControls(
                     triggerMode = settings.micTriggerMode,
                     swapActionZones = settings.swapRecordActionZones,
+                    isUsingPhoneSpeaker = connectedBtDevice == null,
                     isRecordingName = isRecordingName,
                     batchSplitCount = batchSplitCount,
                     isLiveIntercomActive = isLiveIntercomActive,
@@ -730,18 +731,51 @@ fun MainScreen(
                                         }
                                     }
                                 }
-                                OutlinedTextField(
-                                    value = item.recognizedName,
-                                    onValueChange = { newText ->
-                                        editableItems[idx] = item.copy(
-                                            recognizedName = newText,
-                                            useAiVoice = newText.isNotBlank() && (item.useAiVoice || settings.enableAiFullRead)
-                                        )
-                                    },
-                                    placeholder = { Text(item.defaultLabel, fontSize = 13.sp) },
-                                    singleLine = true,
-                                    modifier = Modifier.fillMaxWidth()
-                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    if (settings.roomPresets.isNotEmpty()) {
+                                        val roomIdx = item.roomIndex.coerceIn(0, settings.roomPresets.lastIndex)
+                                        val activeRoom = settings.roomPresets[roomIdx]
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = palette.primarySoft,
+                                            border = BorderStroke(1.dp, palette.primary),
+                                            modifier = Modifier
+                                                .size(30.dp)
+                                                .clip(CircleShape)
+                                                .clickable {
+                                                    val nextRoomIdx = (roomIdx + 1) % settings.roomPresets.size
+                                                    editableItems[idx] = item.copy(roomIndex = nextRoomIdx)
+                                                }
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Text(
+                                                    text = activeRoom.label,
+                                                    color = palette.primary,
+                                                    fontWeight = FontWeight.Bold,
+                                                    fontSize = if (activeRoom.label.length >= 3) 9.sp else 12.sp,
+                                                    maxLines = 1,
+                                                    softWrap = false
+                                                )
+                                            }
+                                        }
+                                    }
+                                    OutlinedTextField(
+                                        value = item.recognizedName,
+                                        onValueChange = { newText ->
+                                            editableItems[idx] = item.copy(
+                                                recognizedName = newText,
+                                                useAiVoice = newText.isNotBlank() && (item.useAiVoice || settings.enableAiFullRead)
+                                            )
+                                        },
+                                        placeholder = { Text(item.defaultLabel, fontSize = 13.sp) },
+                                        singleLine = true,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1163,6 +1197,7 @@ private fun TemplatePreviewChip(
 private fun ThumbZoneControls(
     triggerMode: MicTriggerMode,
     swapActionZones: Boolean,
+    isUsingPhoneSpeaker: Boolean,
     isRecordingName: Boolean,
     batchSplitCount: Int,
     isLiveIntercomActive: Boolean,
@@ -1197,12 +1232,14 @@ private fun ThumbZoneControls(
     var trashBoundsInWindow by remember { mutableStateOf<Rect?>(null) }
     var saveBoundsInWindow by remember { mutableStateOf<Rect?>(null) }
     val uiScope = rememberCoroutineScope()
+    val isRecordLockedByPhoneSpeaker = isUsingPhoneSpeaker && isPlayingAnnouncement && !isRecordingName
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         // Nút chính lớn: Đọc tên bệnh nhân + 2 vùng nổi phía trên (Hủy & Lưu tên) kiểu Liên Quân
         Box(modifier = Modifier.fillMaxWidth()) {
             val recordBgColor by animateColorAsState(
                 targetValue = when {
+                    isRecordLockedByPhoneSpeaker -> palette.inkMuted.copy(alpha = 0.45f)
                     isRecordingName && isHoveringCancel -> palette.inkSecondary
                     isRecordingName && isHoveringSaveNext -> palette.primary
                     isRecordingName -> palette.micActive
@@ -1225,7 +1262,8 @@ private fun ThumbZoneControls(
                     .onGloballyPositioned { coords ->
                         buttonPosInWindow = coords.positionInWindow()
                     }
-                    .pointerInput(triggerMode) {
+                    .pointerInput(triggerMode, isRecordLockedByPhoneSpeaker) {
+                        if (isRecordLockedByPhoneSpeaker) return@pointerInput
                         awaitEachGesture {
                             val down = awaitFirstDown(requireUnconsumed = false)
                             if (triggerMode == MicTriggerMode.HOLD_TO_TALK) {
@@ -1327,6 +1365,7 @@ private fun ThumbZoneControls(
                     Column {
                         Text(
                             text = when {
+                                isRecordLockedByPhoneSpeaker -> "Đang phát loa máy..."
                                 isRecordingName && isHoveringCancel -> "Thả tay để hủy"
                                 isRecordingName && justSavedSplit -> "Đã lưu tên #$batchSplitCount!"
                                 isRecordingName && batchSplitCount > 0 -> "Đang nghe tên #${batchSplitCount + 1}..."
@@ -1338,7 +1377,9 @@ private fun ThumbZoneControls(
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = if (triggerMode == MicTriggerMode.HOLD_TO_TALK) {
+                            text = if (isRecordLockedByPhoneSpeaker) {
+                                "Chờ phát xong hoặc bấm Dừng phát"
+                            } else if (triggerMode == MicTriggerMode.HOLD_TO_TALK) {
                                 when {
                                     isRecordingName && isHoveringCancel -> "Lượt thu này sẽ bị bỏ qua"
                                     isRecordingName && isHoveringSaveNext -> "Kéo về nút để đọc tiếp hoặc buông để xử lý"

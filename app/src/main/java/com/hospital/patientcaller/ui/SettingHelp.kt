@@ -246,6 +246,12 @@ object SettingHelpCatalog {
         effectGuide = "• Tăng (> 1.0x): AI đọc nhanh hơn, gọi nhiều lượt nhanh.\n• Giảm (< 1.0x): AI đọc chậm, rõ chữ cho người lớn tuổi.",
         defaultValue = "0.95x"
     )
+    val preferGoogleTts = SettingHelpInfo(
+        title = "Ưu tiên giọng Google (TTS)",
+        whatIsIt = "Tự động chọn bộ đọc Google (com.google.android.tts) thay vì bộ đọc mặc định của hãng (như Samsung TTS).",
+        effectGuide = "• Bật: Đọc tiếng Việt chuẩn dấu, tránh lỗi máy Samsung đánh vần tên viết hoa như \"Ba\" thành \"B A\". Nếu máy không có Google TTS sẽ tự dùng engine mặc định.\n• Tắt: Dùng bộ đọc mặc định trong Cài đặt hệ thống.",
+        defaultValue = "Bật"
+    )
     val recordedVoiceSpeed = SettingHelpInfo(
         title = "Tốc độ giọng thu âm",
         whatIsIt = "Tăng hoặc giảm tốc độ phát lại giọng bạn tự thu mà vẫn giữ nguyên tông giọng (không bị giọng chipmunk).",

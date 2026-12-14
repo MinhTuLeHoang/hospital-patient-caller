@@ -48,6 +48,8 @@ data class AppSettings(
     val splicePaddingMs: Long = 80L,
     val leadInSilenceMs: Long = 400L,
     val tailCaptureMs: Long = 280L,
+    val minHoldDurationMs: Long = 250L,
+    val minSpeechDurationMs: Long = 100L,
 
     // 2. Âm thanh, Khử nhiễu & Limiter (DSP)
     val preferredBluetoothAddress: String = "",
@@ -55,6 +57,7 @@ data class AppSettings(
     val enableEchoCanceler: Boolean = true,
     val enableSpeechToText: Boolean = true,
     val enableAiFullRead: Boolean = true,
+    val preferGoogleTts: Boolean = true,
     val sttAutoApproveSeconds: Int = 5,
     val noiseReductionLevel: NoiseReductionLevel = NoiseReductionLevel.MEDIUM,
     val micGainFactor: Float = 2.5f,
