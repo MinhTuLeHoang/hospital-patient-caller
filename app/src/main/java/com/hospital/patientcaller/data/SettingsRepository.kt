@@ -72,6 +72,8 @@ class SettingsRepository(private val context: Context) {
         val DIM_AFTER_IDLE_SECONDS = intPreferencesKey("dim_after_idle_seconds")
         val DIM_BRIGHTNESS_LEVEL = floatPreferencesKey("dim_brightness_level")
         val STATUS_MESSAGE_DURATION_SEC = intPreferencesKey("status_message_duration_sec")
+        val ENABLE_VOICE_DEBUG_ARCHIVE = booleanPreferencesKey("enable_voice_debug_archive")
+        val ENABLE_AMBIENT_NOISE_CAPTURE = booleanPreferencesKey("enable_ambient_noise_capture")
     }
 
     private val defaults = AppSettings()
@@ -136,7 +138,9 @@ class SettingsRepository(private val context: Context) {
                 keepBackgroundService = prefs[Keys.KEEP_BACKGROUND_SERVICE] ?: defaults.keepBackgroundService,
                 dimAfterIdleSeconds = prefs[Keys.DIM_AFTER_IDLE_SECONDS] ?: defaults.dimAfterIdleSeconds,
                 dimBrightnessLevel = prefs[Keys.DIM_BRIGHTNESS_LEVEL] ?: defaults.dimBrightnessLevel,
-                statusMessageDurationSeconds = prefs[Keys.STATUS_MESSAGE_DURATION_SEC] ?: defaults.statusMessageDurationSeconds
+                statusMessageDurationSeconds = prefs[Keys.STATUS_MESSAGE_DURATION_SEC] ?: defaults.statusMessageDurationSeconds,
+                enableVoiceDebugArchive = prefs[Keys.ENABLE_VOICE_DEBUG_ARCHIVE] ?: defaults.enableVoiceDebugArchive,
+                enableAmbientNoiseCapture = prefs[Keys.ENABLE_AMBIENT_NOISE_CAPTURE] ?: defaults.enableAmbientNoiseCapture
             )
         }
         .onEach { _isLoaded.value = true }
@@ -203,6 +207,8 @@ class SettingsRepository(private val context: Context) {
             prefs[Keys.DIM_AFTER_IDLE_SECONDS] = settings.dimAfterIdleSeconds.coerceIn(0, 300)
             prefs[Keys.DIM_BRIGHTNESS_LEVEL] = settings.dimBrightnessLevel.coerceIn(0.01f, 0.5f)
             prefs[Keys.STATUS_MESSAGE_DURATION_SEC] = settings.statusMessageDurationSeconds.coerceIn(1, 15)
+            prefs[Keys.ENABLE_VOICE_DEBUG_ARCHIVE] = settings.enableVoiceDebugArchive
+            prefs[Keys.ENABLE_AMBIENT_NOISE_CAPTURE] = settings.enableAmbientNoiseCapture
         }
     }
 

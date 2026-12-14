@@ -203,6 +203,8 @@ class MainActivity : ComponentActivity() {
                             logCount = logs.size,
                             onRefreshBluetooth = { app.bluetoothRouter.refreshDevices() },
                             onOpenLogs = { currentScreen = AppScreen.LOGS },
+                            onLoadVoiceArchiveSummaries = { app.voiceDebugArchiveRepository.getDaySummaries() },
+                            onExportVoiceHistoryDay = { day -> app.voiceDebugArchiveRepository.exportDayZip(day) },
                             onOpenAudioTest = { draftSettings ->
                                 if (hasAudioPermission()) {
                                     app.liveIntercomEngine.stopLive()
@@ -230,11 +232,30 @@ class MainActivity : ComponentActivity() {
                     }
 
                     AppScreen.MAIN -> {
+                        LaunchedEffect(settings.enableAmbientNoiseCapture) {
+                            if (!settings.enableAmbientNoiseCapture) {
+                                app.ambientNoiseRecorder.stopImmediately()
+                            }
+                        }
                         KeepScreenOnContainer(
                             keepScreenOn = settings.keepScreenOn,
                             dimAfterIdleSeconds = settings.dimAfterIdleSeconds,
                             dimBrightnessLevel = settings.dimBrightnessLevel,
-                            isBusy = isBusy
+                            isBusy = isBusy,
+                            onDimmedChanged = { dimmed ->
+                                app.ambientNoiseRecorder.onDimmedStateChanged(
+                                    isDimmed = dimmed && settings.enableAmbientNoiseCapture,
+                                    isSystemIdle = {
+                                        app.settingsRepository.settingsFlow.value.enableAmbientNoiseCapture &&
+                                            !app.hybridAnnouncerEngine.isRecordingName.value &&
+                                            !app.liveIntercomEngine.isLiveActive.value &&
+                                            !app.hybridAnnouncerEngine.isPlayingAnnouncement.value &&
+                                            !app.hybridAnnouncerEngine.isTranscribing.value &&
+                                            app.hybridAnnouncerEngine.pendingPreview.value == null &&
+                                            app.hybridAnnouncerEngine.pendingBatchPreview.value.isEmpty()
+                                    }
+                                )
+                            }
                         ) {
                             MainScreen(
                                 appVersionName = appVersionName,
@@ -406,6 +427,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         if (isFinishing) {
+            app.ambientNoiseRecorder.stopImmediately()
             app.liveIntercomEngine.stopLive()
             app.hybridAnnouncerEngine.release()
             app.bluetoothRouter.release()

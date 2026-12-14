@@ -13,4 +13,13 @@ class AudioSessionCoordinator {
     suspend fun <T> withMicLock(block: suspend () -> T): T = micMutex.withLock {
         block()
     }
+
+    suspend fun <T> tryWithMicLock(block: suspend () -> T): T? {
+        if (!micMutex.tryLock()) return null
+        return try {
+            block()
+        } finally {
+            micMutex.unlock()
+        }
+    }
 }

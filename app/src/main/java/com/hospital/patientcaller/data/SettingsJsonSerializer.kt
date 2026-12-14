@@ -67,6 +67,8 @@ object SettingsJsonSerializer {
             put("dimAfterIdleSeconds", settings.dimAfterIdleSeconds)
             put("dimBrightnessLevel", settings.dimBrightnessLevel.toDouble())
             put("statusMessageDurationSeconds", settings.statusMessageDurationSeconds)
+            put("enableVoiceDebugArchive", settings.enableVoiceDebugArchive)
+            put("enableAmbientNoiseCapture", settings.enableAmbientNoiseCapture)
         }
         root.put("settings", cfg)
         return root.toString(2)
@@ -139,7 +141,9 @@ object SettingsJsonSerializer {
             keepBackgroundService = obj.optBoolean("keepBackgroundService", d.keepBackgroundService),
             dimAfterIdleSeconds = obj.optInt("dimAfterIdleSeconds", d.dimAfterIdleSeconds).coerceIn(0, 300),
             dimBrightnessLevel = obj.optDouble("dimBrightnessLevel", d.dimBrightnessLevel.toDouble()).toFloat().coerceIn(0.01f, 0.5f),
-            statusMessageDurationSeconds = obj.optInt("statusMessageDurationSeconds", d.statusMessageDurationSeconds).coerceIn(1, 15)
+            statusMessageDurationSeconds = obj.optInt("statusMessageDurationSeconds", d.statusMessageDurationSeconds).coerceIn(1, 15),
+            enableVoiceDebugArchive = obj.optBoolean("enableVoiceDebugArchive", d.enableVoiceDebugArchive),
+            enableAmbientNoiseCapture = obj.optBoolean("enableAmbientNoiseCapture", d.enableAmbientNoiseCapture)
         )
     }
 }

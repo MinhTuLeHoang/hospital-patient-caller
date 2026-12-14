@@ -78,7 +78,11 @@ data class AppSettings(
     val keepBackgroundService: Boolean = true,
     val dimAfterIdleSeconds: Int = 30,
     val dimBrightnessLevel: Float = 0.01f,
-    val statusMessageDurationSeconds: Int = 5
+    val statusMessageDurationSeconds: Int = 5,
+
+    // 4. Lưu dữ liệu Debug
+    val enableVoiceDebugArchive: Boolean = true,
+    val enableAmbientNoiseCapture: Boolean = true
 ) {
     fun activeRoomOrNull(): RoomPreset? {
         if (roomPresets.isEmpty()) return null

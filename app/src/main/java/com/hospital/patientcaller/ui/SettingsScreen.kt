@@ -1,6 +1,8 @@
 package com.hospital.patientcaller.ui
 
+import android.content.Intent
 import androidx.activity.compose.BackHandler
+import androidx.core.content.FileProvider
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -31,6 +33,7 @@ import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.RestartAlt
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -76,6 +79,8 @@ import com.hospital.patientcaller.audio.BluetoothAudioDevice
 import com.hospital.patientcaller.data.AppReleaseInfo
 import com.hospital.patientcaller.data.AppSettings
 import com.hospital.patientcaller.data.AppUpdateChecker
+import com.hospital.patientcaller.data.ArchiveDay
+import com.hospital.patientcaller.data.DayArchiveSummary
 import com.hospital.patientcaller.data.MicTriggerMode
 import com.hospital.patientcaller.data.NoiseReductionLevel
 import com.hospital.patientcaller.data.RoomPreset
@@ -93,6 +98,8 @@ fun SettingsScreen(
     onRefreshBluetooth: () -> Unit,
     onOpenLogs: () -> Unit,
     onOpenAudioTest: (AppSettings) -> Unit,
+    onLoadVoiceArchiveSummaries: suspend () -> List<DayArchiveSummary> = { emptyList() },
+    onExportVoiceHistoryDay: suspend (ArchiveDay) -> java.io.File? = { null },
     onSave: (AppSettings) -> Unit,
     onResetDefaults: () -> Unit,
     onBack: () -> Unit
@@ -113,6 +120,10 @@ fun SettingsScreen(
     var isDownloadingUpdate by remember { mutableStateOf(false) }
     var downloadProgress by remember { mutableStateOf(0) }
     var downloadedApkFile by remember { mutableStateOf<java.io.File?>(null) }
+    var showVoiceExportDialog by remember { mutableStateOf(false) }
+    var isLoadingSummaries by remember { mutableStateOf(false) }
+    var isExportingVoices by remember { mutableStateOf(false) }
+    var daySummaries by remember { mutableStateOf<List<DayArchiveSummary>>(emptyList()) }
 
     ThemedPatternBackground {
         Scaffold(
@@ -603,8 +614,46 @@ fun SettingsScreen(
                 )
             }
 
-            // 4. Quản lý cấu hình (Export / Import / Reset) & Chẩn đoán
-            SettingsCard(title = "4. Sao lưu cấu hình & Chẩn đoán") {
+            // 4. Lưu dữ liệu Debug (Voices 2 ngày & Nhiễu nền lúc rảnh)
+            SettingsCard(title = "4. Lưu dữ liệu Debug") {
+                SwitchSetting(
+                    title = "Lưu lịch sử giọng nói (2 ngày)",
+                    help = SettingHelpCatalog.enableVoiceDebugArchive,
+                    checked = draft.enableVoiceDebugArchive,
+                    onCheckedChange = { draft = draft.copy(enableVoiceDebugArchive = it) }
+                )
+
+                SwitchSetting(
+                    title = "Thu nhiễu nền khi rảnh (tiết kiệm pin)",
+                    help = SettingHelpCatalog.enableAmbientNoiseCapture,
+                    checked = draft.enableAmbientNoiseCapture,
+                    onCheckedChange = { draft = draft.copy(enableAmbientNoiseCapture = it) }
+                )
+
+                OutlinedButton(
+                    onClick = {
+                        showVoiceExportDialog = true
+                        isLoadingSummaries = true
+                        scope.launch {
+                            runCatching { onLoadVoiceArchiveSummaries() }
+                                .onSuccess { daySummaries = it }
+                                .onFailure { err ->
+                                    snackbarHostState.showSnackbar("Không thể đọc danh sách voice: ${err.message}")
+                                }
+                            isLoadingSummaries = false
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(imageVector = Icons.Default.Share, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Export History Voices (Today / Yesterday)")
+                }
+            }
+
+            // 5. Quản lý cấu hình (Export / Import / Reset) & Chẩn đoán
+            SettingsCard(title = "5. Sao lưu cấu hình & Chẩn đoán") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -820,6 +869,122 @@ fun SettingsScreen(
             dismissButton = {
                 TextButton(onClick = { showResetConfirm = false }) {
                     Text("Hủy")
+                }
+            }
+        )
+    }
+
+    if (showVoiceExportDialog) {
+        AlertDialog(
+            onDismissRequest = {
+                if (!isExportingVoices) showVoiceExportDialog = false
+            },
+            containerColor = palette.surface,
+            title = { Text("Export History Voices", fontWeight = FontWeight.Bold) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(
+                        text = "Chọn ngày muốn nén (.zip) và chia sẻ (Messenger, Zalo...). Mỗi lượt gồm raw.wav, output.wav và debug_info.json (chỉ giữ 2 ngày gần nhất).",
+                        fontSize = 13.sp,
+                        color = palette.inkSecondary
+                    )
+                    if (isLoadingSummaries) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text("Đang kiểm tra dữ liệu...", fontSize = 13.sp)
+                        }
+                    } else if (isExportingVoices) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                            Text("Đang nén file ZIP...", fontSize = 13.sp)
+                        }
+                    } else {
+                        daySummaries.forEach { summary ->
+                            val sizeMb = summary.totalBytes / (1024f * 1024f)
+                            val sizeText = if (summary.totalBytes > 0L) {
+                                String.format("%.2f MB", sizeMb)
+                            } else {
+                                "0 MB"
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    isExportingVoices = true
+                                    scope.launch {
+                                        runCatching {
+                                            val zipFile = onExportVoiceHistoryDay(summary.day)
+                                            if (zipFile == null) {
+                                                snackbarHostState.showSnackbar("Không có voice nào trong ngày ${summary.dateKey}")
+                                            } else {
+                                                val uri = FileProvider.getUriForFile(
+                                                    context,
+                                                    "${context.packageName}.fileprovider",
+                                                    zipFile
+                                                )
+                                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                    type = "application/zip"
+                                                    putExtra(Intent.EXTRA_STREAM, uri)
+                                                    putExtra(
+                                                        Intent.EXTRA_SUBJECT,
+                                                        "Voice History ${summary.day.label} (${summary.dateKey})"
+                                                    )
+                                                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                                }
+                                                context.startActivity(
+                                                    Intent.createChooser(
+                                                        shareIntent,
+                                                        "Chia sẻ Voice History (${summary.day.label})"
+                                                    )
+                                                )
+                                                showVoiceExportDialog = false
+                                            }
+                                        }.onFailure { err ->
+                                            snackbarHostState.showSnackbar("Lỗi export voice: ${err.message}")
+                                        }
+                                        isExportingVoices = false
+                                    }
+                                },
+                                enabled = (summary.voiceCount + summary.ambientCount) > 0 && !isExportingVoices,
+                                modifier = Modifier.fillMaxWidth(),
+                                shape = RoundedCornerShape(10.dp)
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    Text(
+                                        text = "${summary.day.label} (${summary.dateKey})",
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 14.sp
+                                    )
+                                    val countParts = buildList {
+                                        if (summary.voiceCount > 0) add("${summary.voiceCount} lượt thu")
+                                        if (summary.ambientCount > 0) add("${summary.ambientCount} nhiễu nền")
+                                    }
+                                    Text(
+                                        text = if (countParts.isNotEmpty()) {
+                                            "${countParts.joinToString(" • ")} • $sizeText"
+                                        } else {
+                                            "Chưa có dữ liệu"
+                                        },
+                                        fontSize = 12.sp,
+                                        color = palette.inkMuted
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(
+                    onClick = { showVoiceExportDialog = false },
+                    enabled = !isExportingVoices
+                ) {
+                    Text("Đóng")
                 }
             }
         )

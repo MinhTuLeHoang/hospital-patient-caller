@@ -33,14 +33,7 @@ object PatientDebugExporter {
         appVersionName: String,
         reasonNote: String? = null
     ): File = withContext(Dispatchers.IO) {
-        val exportDir = File(context.cacheDir, "debug_exports").apply {
-            if (!exists()) mkdirs()
-            // Dọn các file export cũ quá 1 giờ để không tốn bộ nhớ đệm
-            val cutoff = System.currentTimeMillis() - 3600_000L
-            listFiles()?.forEach { f ->
-                if (f.lastModified() < cutoff) runCatching { f.delete() }
-            }
-        }
+        val exportDir = prepareExportCacheDir(context)
 
         val timeTag = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date(record.timestampMs))
         val zipFile = File(exportDir, "debug_$timeTag.zip")
@@ -98,7 +91,16 @@ object PatientDebugExporter {
         zos.closeEntry()
     }
 
-    private fun addFileToZip(zos: ZipOutputStream, file: File, entryName: String) {
+    internal fun prepareExportCacheDir(context: Context): File =
+        File(context.cacheDir, "debug_exports").apply {
+            if (!exists()) mkdirs()
+            val cutoff = System.currentTimeMillis() - 3600_000L
+            listFiles()?.forEach { f ->
+                if (f.lastModified() < cutoff) runCatching { f.delete() }
+            }
+        }
+
+    internal fun addFileToZip(zos: ZipOutputStream, file: File, entryName: String) {
         zos.putNextEntry(ZipEntry(entryName))
         BufferedInputStream(FileInputStream(file)).use { bis ->
             val buf = ByteArray(8192)
@@ -110,7 +112,7 @@ object PatientDebugExporter {
         zos.closeEntry()
     }
 
-    private fun buildDebugInfoJson(
+    internal fun buildDebugInfoJson(
         record: PatientCallRecord,
         rawFile: File,
         outputFile: File,

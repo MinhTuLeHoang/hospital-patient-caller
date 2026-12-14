@@ -426,4 +426,16 @@ object SettingHelpCatalog {
         effectGuide = "• Tăng: Đọc kỹ thông báo hơn.\n• Giảm: Thông báo tự ẩn nhanh hơn.",
         defaultValue = "5 giây"
     )
+    val enableVoiceDebugArchive = SettingHelpInfo(
+        title = "Lưu lịch sử giọng nói (Debug 2 ngày)",
+        whatIsIt = "Tự động lưu bản sao raw.wav, output.wav và debug_info.json của mọi lượt gọi bệnh nhân trên luồng nền trong 2 ngày gần nhất.",
+        effectGuide = "• Bật: Có thể export toàn bộ giọng nói theo ngày để kiểm tra nhiễu nền/DSP.\n• Tắt: Ngừng lưu thêm bản sao giọng nói mới.",
+        defaultValue = "Bật"
+    )
+    val enableAmbientNoiseCapture = SettingHelpInfo(
+        title = "Thu nhiễu nền khi rảnh (tiết kiệm pin)",
+        whatIsIt = "Khi màn hình chuyển sang chế độ tiết kiệm pin trong giờ hành chính (Thứ 2–6, 8h30–11h30 & 14h–16h) và hệ thống rảnh, tự động thu 4 giây tiếng ồn phòng.",
+        effectGuide = "• Bật: Thu mẫu nhiễu nền để đo noise floor thực tế; dừng ngay lập tức khi bạn chạm màn hình.\n• Tắt: Không thu âm nền lúc treo máy.",
+        defaultValue = "Bật"
+    )
 }
