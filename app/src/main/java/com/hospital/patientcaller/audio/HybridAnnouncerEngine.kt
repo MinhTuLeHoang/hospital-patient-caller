@@ -67,8 +67,22 @@ class HybridAnnouncerEngine(
         val isPaused: Boolean = false
     )
 
+    data class BatchPatientDraftItem(
+        val callId: String,
+        val wavFilePath: String,
+        val recognizedName: String,
+        val defaultLabel: String,
+        val useAiVoice: Boolean
+    )
+
     private val _pendingPreview = MutableStateFlow<PendingAnnouncementPreview?>(null)
     val pendingPreview: StateFlow<PendingAnnouncementPreview?> = _pendingPreview.asStateFlow()
+
+    private val _pendingBatchPreview = MutableStateFlow<List<BatchPatientDraftItem>>(emptyList())
+    val pendingBatchPreview: StateFlow<List<BatchPatientDraftItem>> = _pendingBatchPreview.asStateFlow()
+
+    private val _batchSplitCount = MutableStateFlow(0)
+    val batchSplitCount: StateFlow<Int> = _batchSplitCount.asStateFlow()
 
     private val _activePlayingId = MutableStateFlow<String?>(null)
     val activePlayingId: StateFlow<String?> = _activePlayingId.asStateFlow()
@@ -86,10 +100,13 @@ class HybridAnnouncerEngine(
     val statusMessage: StateFlow<String?> = _statusMessage.asStateFlow()
 
     // Pre-allocated buffers (Zero-Allocation trong quá trình ghi/xử lý/phát)
-    private val maxRecordSamples = PcmAudioProcessor.SAMPLE_RATE * 15 // Tối đa 15 giây tên bệnh nhân
+    private val maxRecordSamples = PcmAudioProcessor.SAMPLE_RATE * 45 // Tối đa 45 giây (hỗ trợ thu nhiều tên liên tiếp)
     private val recordBuffer = ShortArray(maxRecordSamples)
     private val rawCaptureBuffer = ShortArray(maxRecordSamples)
+    private val segmentWorkBuffer = ShortArray(maxRecordSamples)
     private var recordedSampleCount = 0
+    private val splitMarkersLock = Any()
+    private val splitSampleMarkers = mutableListOf<Int>()
 
     private val maxTtsSamples = PcmAudioProcessor.SAMPLE_RATE * 10 // Tối đa 10 giây cho mỗi đoạn TTS
     private val prefixBuffer = ShortArray(maxTtsSamples)
@@ -275,6 +292,10 @@ class HybridAnnouncerEngine(
         stopPlayback()
         clearStatusMessage()
         recordedSampleCount = 0
+        synchronized(splitMarkersLock) {
+            splitSampleMarkers.clear()
+            _batchSplitCount.value = 0
+        }
         _isRecordingName.value = true
         val startedSignal = CompletableDeferred<Unit>()
         captureStartedSignal = startedSignal
@@ -411,11 +432,33 @@ class HybridAnnouncerEngine(
         return null
     }
 
+    /**
+     * Đánh dấu mốc cắt tên bệnh nhân hiện tại trong lúc vẫn đang giữ nút thu (chế độ xoay chiêu nhiều tên).
+     * Trả về tổng số tên đã đánh dấu.
+     */
+    fun markBatchPatientSplit(): Int {
+        if (!_isRecordingName.value) return _batchSplitCount.value
+        val currentSamples = recordedSampleCount
+        val minGapSamples = PcmAudioProcessor.SAMPLE_RATE / 4 // Chống đụng nhầm < 250ms
+        return synchronized(splitMarkersLock) {
+            val last = splitSampleMarkers.lastOrNull() ?: 0
+            if (currentSamples - last >= minGapSamples) {
+                splitSampleMarkers.add(currentSamples)
+                _batchSplitCount.value = splitSampleMarkers.size
+            }
+            splitSampleMarkers.size
+        }
+    }
+
     fun cancelRecording() {
         if (!_isRecordingName.value && recordJob?.isActive != true) return
         _isRecordingName.value = false
         keepCapturingAudio = false
         _micRmsNormalized.value = 0f
+        synchronized(splitMarkersLock) {
+            splitSampleMarkers.clear()
+            _batchSplitCount.value = 0
+        }
         emitStatus("Đã hủy lượt thu.")
 
         // Đẩy AudioRecord.stop() sang Dispatchers.IO để Main Thread phản hồi tức thì (< 1ms)
@@ -445,6 +488,12 @@ class HybridAnnouncerEngine(
             runCatching { activeRecord?.stop() }
             recordJob?.join()
             val totalRecorded = recordedSampleCount
+            val markers = synchronized(splitMarkersLock) {
+                val copy = splitSampleMarkers.toList()
+                splitSampleMarkers.clear()
+                _batchSplitCount.value = 0
+                copy
+            }
             val minSamples = PcmAudioProcessor.SAMPLE_RATE / 25 // 40ms
             if (totalRecorded <= minSamples) {
                 val ms = (totalRecorded * 1000) / PcmAudioProcessor.SAMPLE_RATE
@@ -452,6 +501,12 @@ class HybridAnnouncerEngine(
                 AppLogger.warn("HybridRecord", "Đoạn ghi âm quá ngắn (${ms}ms / $totalRecorded samples)")
                 return@launch
             }
+
+            if (markers.isNotEmpty()) {
+                processBatchRecording(totalRecorded, markers, settings)
+                return@launch
+            }
+
             // Kích gain tạm thời để phát hiện tiếng nói rõ hơn khi trim, sau đó chuẩn hóa về targetRmsDb
             PcmAudioProcessor.applyGainInPlace(
                 buffer = recordBuffer,
@@ -479,11 +534,12 @@ class HybridAnnouncerEngine(
             }
 
             if (settings.enableVoiceNormalization) {
+                val boostedVoiceTargetDb = (settings.targetRmsDb + 1.5f).coerceAtMost(-6f)
                 PcmAudioProcessor.normalizeRmsInPlace(
                     buffer = recordBuffer,
                     offset = trimStart,
                     length = trimLength,
-                    targetRmsDb = settings.targetRmsDb
+                    targetRmsDb = boostedVoiceTargetDb
                 )
             }
 
@@ -574,6 +630,160 @@ class HybridAnnouncerEngine(
                 )
             )
         }
+    }
+
+    private suspend fun processBatchRecording(
+        totalRecorded: Int,
+        markers: List<Int>,
+        settings: AppSettings
+    ) {
+        val boundsList = mutableListOf<Pair<Int, Int>>()
+        var prev = 0
+        for (m in markers) {
+            val clamped = m.coerceIn(prev, totalRecorded)
+            if (clamped > prev) {
+                boundsList += prev to clamped
+            }
+            prev = clamped
+        }
+        if (totalRecorded - prev > PcmAudioProcessor.SAMPLE_RATE / 10) {
+            boundsList += prev to totalRecorded
+        }
+
+        val drafts = mutableListOf<BatchPatientDraftItem>()
+        val sttSupported = settings.enableSpeechToText && patientNameTranscriber.isSupported()
+        if (sttSupported) {
+            _isTranscribing.value = true
+        }
+        try {
+            for ((segStart, segEnd) in boundsList) {
+                val segLen = segEnd - segStart
+                if (segLen <= PcmAudioProcessor.SAMPLE_RATE / 25) continue
+
+                System.arraycopy(recordBuffer, segStart, segmentWorkBuffer, 0, segLen)
+                PcmAudioProcessor.applyGainInPlace(
+                    buffer = segmentWorkBuffer,
+                    offset = 0,
+                    length = segLen,
+                    gainFactor = settings.micGainFactor
+                )
+                PcmAudioProcessor.findTrimBounds(
+                    buffer = segmentWorkBuffer,
+                    length = segLen,
+                    sampleRate = PcmAudioProcessor.SAMPLE_RATE,
+                    thresholdDb = settings.silenceTrimThresholdDb,
+                    outBounds = trimBounds
+                )
+                val trimStart = trimBounds[0]
+                val trimLength = trimBounds[1] - trimStart
+                if (trimLength <= PcmAudioProcessor.SAMPLE_RATE / 25) continue
+
+                if (settings.enableVoiceNormalization) {
+                    val boostedVoiceTargetDb = (settings.targetRmsDb + 1.5f).coerceAtMost(-6f)
+                    PcmAudioProcessor.normalizeRmsInPlace(
+                        buffer = segmentWorkBuffer,
+                        offset = trimStart,
+                        length = trimLength,
+                        targetRmsDb = boostedVoiceTargetDb
+                    )
+                }
+
+                val finalLength = PcmAudioProcessor.timeStretchOla(
+                    src = segmentWorkBuffer,
+                    srcOffset = trimStart,
+                    srcLength = trimLength,
+                    speed = settings.recordedVoiceSpeed,
+                    sampleRate = PcmAudioProcessor.SAMPLE_RATE,
+                    dst = timeStretchBuffer
+                )
+                PcmAudioProcessor.applyEdgeFadeInPlace(
+                    buffer = timeStretchBuffer,
+                    offset = 0,
+                    length = finalLength,
+                    sampleRate = PcmAudioProcessor.SAMPLE_RATE
+                )
+
+                val callId = historyRepository.generateCallId()
+                val rawWavFile = historyRepository.createNewRawWavFile(callId)
+                PcmAudioProcessor.writeWavFile(
+                    file = rawWavFile,
+                    pcm = rawCaptureBuffer,
+                    offset = segStart,
+                    length = segLen,
+                    sampleRate = PcmAudioProcessor.SAMPLE_RATE
+                )
+                val wavFile = historyRepository.createNewWavFile(callId)
+                PcmAudioProcessor.writeWavFile(
+                    file = wavFile,
+                    pcm = timeStretchBuffer,
+                    offset = 0,
+                    length = finalLength,
+                    sampleRate = PcmAudioProcessor.SAMPLE_RATE
+                )
+
+                val record = historyRepository.addCallRecord(
+                    id = callId,
+                    wavFilePath = wavFile.absolutePath,
+                    initialCallCount = settings.repeatCount,
+                    maxHistoryCount = settings.maxHistoryCount
+                )
+
+                var recognized = ""
+                if (sttSupported) {
+                    val sttRes = patientNameTranscriber.transcribePcmWithDiagnostics(
+                        pcm = segmentWorkBuffer,
+                        offset = trimStart,
+                        length = trimLength,
+                        sampleRate = PcmAudioProcessor.SAMPLE_RATE
+                    )
+                    recognized = sttRes.text.orEmpty()
+                    if (recognized.isNotBlank()) {
+                        historyRepository.updateLabel(callId, recognized)
+                    }
+                }
+
+                drafts += BatchPatientDraftItem(
+                    callId = callId,
+                    wavFilePath = wavFile.absolutePath,
+                    recognizedName = recognized,
+                    defaultLabel = record.label,
+                    useAiVoice = settings.enableAiFullRead && recognized.isNotBlank()
+                )
+            }
+        } finally {
+            _isTranscribing.value = false
+        }
+
+        if (drafts.isEmpty()) {
+            emitStatus("Không phát hiện giọng nói hợp lệ trong các đoạn đã tách.")
+        } else {
+            _pendingBatchPreview.value = drafts
+        }
+    }
+
+    fun approveBatchPreview(items: List<BatchPatientDraftItem>) {
+        _pendingBatchPreview.value = emptyList()
+        if (items.isEmpty()) return
+        scope.launch {
+            items.forEach { item ->
+                val cleanName = item.recognizedName.trim()
+                if (cleanName.isNotEmpty()) {
+                    historyRepository.updateLabel(item.callId, cleanName)
+                }
+                enqueueAnnouncement(
+                    QueuedAnnouncement(
+                        recordId = item.callId,
+                        wavFilePath = item.wavFilePath,
+                        isReplay = false,
+                        ttsFullText = if (item.useAiVoice && cleanName.isNotEmpty()) cleanName else null
+                    )
+                )
+            }
+        }
+    }
+
+    fun cancelBatchPreview() {
+        _pendingBatchPreview.value = emptyList()
     }
 
     private fun buildFullSentence(settings: AppSettings, name: String): String {

@@ -125,7 +125,10 @@ object PcmAudioProcessor {
     }
 
     /**
-     * Chuẩn hóa RMS về targetRmsDb nhưng giới hạn theo peak (tránh clipping/méo tiếng).
+     * Chuẩn hóa RMS về targetRmsDb kết hợp Soft-Knee Speech Compressor (Zero-Allocation):
+     * - Nếu không chạm trần peak: khuếch đại tuyến tính chuẩn xác.
+     * - Nếu có vài đỉnh nhọn (phụ âm bật hơi): nén êm phần đỉnh vượt 0.60f tiến về 0.95f
+     *   để phần thân giọng nói vẫn đạt đủ targetRmsDb mà không bị kẹt nhỏ tiếng và 0% clipping.
      */
     fun normalizeRmsInPlace(buffer: ShortArray, offset: Int, length: Int, targetRmsDb: Float) {
         if (length <= 0) return
@@ -136,8 +139,27 @@ object PcmAudioProcessor {
 
         val desiredGain = 10.0f.pow((targetRmsDb - currentDb) / 20.0f).coerceIn(0.1f, 12.0f)
         val maxSafeGain = PEAK_HEADROOM / peak
-        val finalGain = min(desiredGain, maxSafeGain)
-        applyGainInPlace(buffer, offset, length, finalGain)
+        if (desiredGain <= maxSafeGain) {
+            applyGainInPlace(buffer, offset, length, desiredGain)
+            return
+        }
+
+        val threshold = 0.60f
+        val headroom = PEAK_HEADROOM - threshold
+        val end = offset + length
+        for (i in offset until end) {
+            val scaled = (buffer[i].toFloat() / 32768.0f) * desiredGain
+            val absVal = abs(scaled)
+            val outNorm = if (absVal <= threshold) {
+                scaled
+            } else {
+                val excess = absVal - threshold
+                val compressed = threshold + headroom * (excess / (excess + headroom))
+                if (scaled >= 0f) compressed else -compressed
+            }
+            val sampleInt = (outNorm * 32767.0f).toInt()
+            buffer[i] = sampleInt.coerceIn(-32768, 32767).toShort()
+        }
     }
 
     /**

@@ -68,6 +68,7 @@ data class AppSettings(
     // 3. Giao diện & Giữ nền
     val maxHistoryCount: Int = 10,
     val micTriggerMode: MicTriggerMode = MicTriggerMode.HOLD_TO_TALK,
+    val swapRecordActionZones: Boolean = false,
     val appTheme: AppThemeId = AppThemeId.BLUSH_PETAL,
     val keepScreenOn: Boolean = true,
     val keepBackgroundService: Boolean = true,

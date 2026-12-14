@@ -56,6 +56,7 @@ object SettingsJsonSerializer {
 
             put("maxHistoryCount", settings.maxHistoryCount)
             put("micTriggerMode", settings.micTriggerMode.name)
+            put("swapRecordActionZones", settings.swapRecordActionZones)
             put("appTheme", settings.appTheme.name)
             put("keepScreenOn", settings.keepScreenOn)
             put("keepBackgroundService", settings.keepBackgroundService)
@@ -122,6 +123,7 @@ object SettingsJsonSerializer {
             micTriggerMode = obj.optString("micTriggerMode", d.micTriggerMode.name)
                 .let { name -> runCatching { MicTriggerMode.valueOf(name) }.getOrNull() }
                 ?: d.micTriggerMode,
+            swapRecordActionZones = obj.optBoolean("swapRecordActionZones", d.swapRecordActionZones),
             appTheme = obj.optString("appTheme", d.appTheme.name)
                 .let { name -> runCatching { AppThemeId.valueOf(name) }.getOrNull() }
                 ?: d.appTheme,

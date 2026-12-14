@@ -37,12 +37,15 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bluetooth
 import androidx.compose.material.icons.filled.BluetoothDisabled
@@ -79,6 +82,7 @@ import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberSwipeToDismissBoxState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -111,6 +115,7 @@ import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import com.hospital.patientcaller.audio.BluetoothAudioDevice
+import com.hospital.patientcaller.audio.HybridAnnouncerEngine.BatchPatientDraftItem
 import com.hospital.patientcaller.audio.HybridAnnouncerEngine.PendingAnnouncementPreview
 import com.hospital.patientcaller.data.AppSettings
 import com.hospital.patientcaller.data.AppThemeId
@@ -134,12 +139,17 @@ fun MainScreen(
     activePlayingId: String?,
     queuedIds: Set<String>,
     pendingPreview: PendingAnnouncementPreview?,
+    pendingBatchPreview: List<BatchPatientDraftItem>,
+    batchSplitCount: Int,
     micRmsNormalized: Float,
     statusMessage: String?,
     history: List<PatientCallRecord>,
     onApproveAiPreview: (String) -> Unit,
     onRejectAiPreview: () -> Unit,
     onPauseAiPreviewCountdown: () -> Unit,
+    onApproveBatchPreview: (List<BatchPatientDraftItem>) -> Unit,
+    onCancelBatchPreview: () -> Unit,
+    onMarkNextPatient: () -> Unit,
     onSelectBluetoothDevice: (String) -> Unit,
     onRefreshBluetooth: () -> Unit,
     onOpenBluetoothSystemSettings: () -> Unit,
@@ -409,12 +419,15 @@ fun MainScreen(
 
                 ThumbZoneControls(
                     triggerMode = settings.micTriggerMode,
+                    swapActionZones = settings.swapRecordActionZones,
                     isRecordingName = isRecordingName,
+                    batchSplitCount = batchSplitCount,
                     isLiveIntercomActive = isLiveIntercomActive,
                     isPlayingAnnouncement = isPlayingAnnouncement,
                     onStartRecordName = onStartRecordName,
                     onStopRecordName = onStopRecordName,
                     onCancelRecordName = onCancelRecordName,
+                    onMarkNextPatient = onMarkNextPatient,
                     onStartLiveIntercom = onStartLiveIntercom,
                     onStopLiveIntercom = onStopLiveIntercom,
                     onStopPlayback = onStopPlayback
@@ -623,6 +636,144 @@ fun MainScreen(
                             maxLines = 1,
                             softWrap = false,
                             overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        )
+    }
+
+    if (pendingBatchPreview.isNotEmpty()) {
+        val editableItems = remember(pendingBatchPreview) {
+            mutableStateListOf<BatchPatientDraftItem>().apply { addAll(pendingBatchPreview) }
+        }
+        AlertDialog(
+            onDismissRequest = onCancelBatchPreview,
+            containerColor = palette.surface,
+            title = {
+                Text(
+                    text = "Xác nhận gọi ${editableItems.size} bệnh nhân",
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp,
+                    color = palette.inkPrimary
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    editableItems.forEachIndexed { idx, item ->
+                        Surface(
+                            color = palette.subtle,
+                            shape = RoundedCornerShape(12.dp),
+                            border = BorderStroke(1.dp, palette.border),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = "Bệnh nhân #${idx + 1}",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 12.sp,
+                                        color = palette.primary
+                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        FilterChip(
+                                            selected = item.useAiVoice && item.recognizedName.isNotBlank(),
+                                            enabled = item.recognizedName.isNotBlank(),
+                                            onClick = {
+                                                editableItems[idx] = item.copy(useAiVoice = !item.useAiVoice)
+                                            },
+                                            label = {
+                                                Text(
+                                                    text = if (item.useAiVoice && item.recognizedName.isNotBlank()) "Đọc AI" else "Giọng thu",
+                                                    fontSize = 11.sp
+                                                )
+                                            }
+                                        )
+                                        if (editableItems.size > 1) {
+                                            IconButton(
+                                                onClick = { editableItems.removeAt(idx) },
+                                                modifier = Modifier.size(26.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.DeleteOutline,
+                                                    contentDescription = "Bỏ qua",
+                                                    tint = palette.inkMuted,
+                                                    modifier = Modifier.size(16.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                OutlinedTextField(
+                                    value = item.recognizedName,
+                                    onValueChange = { newText ->
+                                        editableItems[idx] = item.copy(
+                                            recognizedName = newText,
+                                            useAiVoice = newText.isNotBlank() && (item.useAiVoice || settings.enableAiFullRead)
+                                        )
+                                    },
+                                    placeholder = { Text(item.defaultLabel, fontSize = 13.sp) },
+                                    singleLine = true,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = onCancelBatchPreview,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, palette.border),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "Hủy bỏ",
+                            color = palette.inkSecondary,
+                            fontSize = 13.sp,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    Button(
+                        onClick = { onApproveBatchPreview(editableItems.toList()) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(44.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = palette.primary),
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 6.dp)
+                    ) {
+                        Text(
+                            text = "Gọi tất cả (${editableItems.size})",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            softWrap = false
                         )
                     }
                 }
@@ -1000,12 +1151,15 @@ private fun TemplatePreviewChip(
 @Composable
 private fun ThumbZoneControls(
     triggerMode: MicTriggerMode,
+    swapActionZones: Boolean,
     isRecordingName: Boolean,
+    batchSplitCount: Int,
     isLiveIntercomActive: Boolean,
     isPlayingAnnouncement: Boolean,
     onStartRecordName: () -> Unit,
     onStopRecordName: () -> Unit,
     onCancelRecordName: () -> Unit,
+    onMarkNextPatient: () -> Unit,
     onStartLiveIntercom: () -> Unit,
     onStopLiveIntercom: () -> Unit,
     onStopPlayback: () -> Unit
@@ -1019,21 +1173,27 @@ private fun ThumbZoneControls(
     val currentStartRecord by rememberUpdatedState(onStartRecordName)
     val currentStopRecord by rememberUpdatedState(onStopRecordName)
     val currentCancelRecord by rememberUpdatedState(onCancelRecordName)
+    val currentMarkNextPatient by rememberUpdatedState(onMarkNextPatient)
 
     val currentIsLive by rememberUpdatedState(isLiveIntercomActive)
     val currentStartLive by rememberUpdatedState(onStartLiveIntercom)
     val currentStopLive by rememberUpdatedState(onStopLiveIntercom)
 
     var isHoveringCancel by remember { mutableStateOf(false) }
+    var isHoveringSaveNext by remember { mutableStateOf(false) }
+    var justSavedSplit by remember { mutableStateOf(false) }
     var buttonPosInWindow by remember { mutableStateOf(Offset.Zero) }
     var trashBoundsInWindow by remember { mutableStateOf<Rect?>(null) }
+    var saveBoundsInWindow by remember { mutableStateOf<Rect?>(null) }
+    val uiScope = rememberCoroutineScope()
 
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        // Nút chính lớn: Đọc tên bệnh nhân + Vùng thùng rác nổi phía trên (kiểu Liên Quân)
+        // Nút chính lớn: Đọc tên bệnh nhân + 2 vùng nổi phía trên (Hủy & Lưu tên) kiểu Liên Quân
         Box(modifier = Modifier.fillMaxWidth()) {
             val recordBgColor by animateColorAsState(
                 targetValue = when {
                     isRecordingName && isHoveringCancel -> palette.inkSecondary
+                    isRecordingName && isHoveringSaveNext -> palette.primary
                     isRecordingName -> palette.micActive
                     else -> palette.primary
                 },
@@ -1059,30 +1219,70 @@ private fun ThumbZoneControls(
                             val down = awaitFirstDown(requireUnconsumed = false)
                             if (triggerMode == MicTriggerMode.HOLD_TO_TALK) {
                                 isHoveringCancel = false
+                                isHoveringSaveNext = false
+                                justSavedSplit = false
                                 currentStartRecord()
                                 var cancelled = false
+                                var saveDwellJob: kotlinx.coroutines.Job? = null
+                                var savedInThisVisit = false
                                 while (true) {
                                     val event = awaitPointerEvent()
                                     val change = event.changes.firstOrNull { it.id == down.id } ?: break
                                     val pointerWin = buttonPosInWindow + change.position
-                                    val bounds = trashBoundsInWindow
-                                    val hovering = bounds != null &&
-                                        pointerWin.x >= bounds.left - hitSlopPx &&
-                                        pointerWin.x <= bounds.right + hitSlopPx &&
-                                        pointerWin.y >= bounds.top - hitSlopPx &&
-                                        pointerWin.y <= bounds.bottom + hitSlopPx
-                                    if (hovering != isHoveringCancel) {
-                                        isHoveringCancel = hovering
-                                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+
+                                    val tBounds = trashBoundsInWindow
+                                    val hoveringTrash = tBounds != null &&
+                                        pointerWin.x >= tBounds.left - hitSlopPx &&
+                                        pointerWin.x <= tBounds.right + hitSlopPx &&
+                                        pointerWin.y >= tBounds.top - hitSlopPx &&
+                                        pointerWin.y <= tBounds.bottom + hitSlopPx
+                                    if (hoveringTrash != isHoveringCancel) {
+                                        isHoveringCancel = hoveringTrash
+                                        if (hoveringTrash) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        }
                                     }
+
+                                    val sBounds = saveBoundsInWindow
+                                    val hoveringSave = !hoveringTrash && sBounds != null &&
+                                        pointerWin.x >= sBounds.left - hitSlopPx &&
+                                        pointerWin.x <= sBounds.right + hitSlopPx &&
+                                        pointerWin.y >= sBounds.top - hitSlopPx &&
+                                        pointerWin.y <= sBounds.bottom + hitSlopPx
+                                    if (hoveringSave != isHoveringSaveNext) {
+                                        isHoveringSaveNext = hoveringSave
+                                        if (hoveringSave && !savedInThisVisit) {
+                                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            saveDwellJob?.cancel()
+                                            saveDwellJob = uiScope.launch {
+                                                delay(200L)
+                                                if (isHoveringSaveNext && !savedInThisVisit) {
+                                                    savedInThisVisit = true
+                                                    justSavedSplit = true
+                                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                                    currentMarkNextPatient()
+                                                    delay(550L)
+                                                    justSavedSplit = false
+                                                }
+                                            }
+                                        } else if (!hoveringSave) {
+                                            saveDwellJob?.cancel()
+                                            savedInThisVisit = false
+                                        }
+                                    }
+
                                     if (!change.pressed) {
+                                        saveDwellJob?.cancel()
                                         if (isHoveringCancel) {
                                             cancelled = true
                                         }
                                         break
                                     }
                                 }
+                                saveDwellJob?.cancel()
                                 isHoveringCancel = false
+                                isHoveringSaveNext = false
+                                justSavedSplit = false
                                 if (cancelled) {
                                     currentCancelRecord()
                                 } else {
@@ -1117,6 +1317,8 @@ private fun ThumbZoneControls(
                         Text(
                             text = when {
                                 isRecordingName && isHoveringCancel -> "Thả tay để hủy"
+                                isRecordingName && justSavedSplit -> "Đã lưu tên #$batchSplitCount!"
+                                isRecordingName && batchSplitCount > 0 -> "Đang nghe tên #${batchSplitCount + 1}..."
                                 isRecordingName -> "Đang nghe tên bệnh nhân..."
                                 else -> "Đọc tên bệnh nhân"
                             },
@@ -1128,7 +1330,8 @@ private fun ThumbZoneControls(
                             text = if (triggerMode == MicTriggerMode.HOLD_TO_TALK) {
                                 when {
                                     isRecordingName && isHoveringCancel -> "Lượt thu này sẽ bị bỏ qua"
-                                    isRecordingName -> "Buông để phát • Kéo lên thùng rác để hủy"
+                                    isRecordingName && isHoveringSaveNext -> "Kéo về nút để đọc tiếp hoặc buông để xử lý"
+                                    isRecordingName -> "Buông để phát • Kéo lên Hủy hoặc Lưu tên"
                                     else -> "Nhấn giữ để đọc tên, buông để phát"
                                 }
                             } else {
@@ -1141,7 +1344,7 @@ private fun ThumbZoneControls(
                 }
             }
 
-            // Vùng thùng rác nổi phía trên nút thu (kéo ngón tay vào để hủy chiêu)
+            // 2 vùng nổi phía trên nút thu: Hủy (trái) & Lưu tên / Xoay chiêu (phải)
             androidx.compose.animation.AnimatedVisibility(
                 visible = isRecordingName,
                 enter = fadeIn(tween(120)) + scaleIn(tween(120), initialScale = 0.85f),
@@ -1151,56 +1354,123 @@ private fun ThumbZoneControls(
                     .offset(y = (-64).dp)
                     .zIndex(10f)
             ) {
-                val trashScale by animateFloatAsState(
-                    targetValue = if (isHoveringCancel) 1.08f else 1.0f,
-                    label = "trashCancelScale"
-                )
-                val trashBg by animateColorAsState(
-                    targetValue = if (isHoveringCancel) palette.micActive else palette.errorBg,
-                    label = "trashCancelBg"
-                )
-                val trashContentColor by animateColorAsState(
-                    targetValue = if (isHoveringCancel) Color.White else palette.errorText,
-                    label = "trashCancelContent"
-                )
-                Surface(
-                    color = trashBg,
-                    shape = CircleShape,
-                    shadowElevation = 6.dp,
-                    border = BorderStroke(
-                        width = if (isHoveringCancel) 2.dp else 1.dp,
-                        color = if (isHoveringCancel) Color.White else palette.micActive.copy(alpha = 0.5f)
-                    ),
-                    modifier = Modifier
-                        .scale(trashScale)
-                        .onGloballyPositioned { coords ->
-                            trashBoundsInWindow = coords.boundsInWindow()
-                        }
-                        .then(
-                            if (triggerMode == MicTriggerMode.TAP_TO_TOGGLE) {
-                                Modifier.clickable { currentCancelRecord() }
-                            } else {
-                                Modifier
-                            }
-                        )
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.DeleteOutline,
-                            contentDescription = "Hủy thu",
-                            tint = trashContentColor,
-                            modifier = Modifier.size(20.dp)
+                    val cancelZone: @Composable () -> Unit = {
+                        val trashScale by animateFloatAsState(
+                            targetValue = if (isHoveringCancel) 1.08f else 1.0f,
+                            label = "trashCancelScale"
                         )
-                        Text(
-                            text = if (isHoveringCancel) "Thả tay để hủy" else if (triggerMode == MicTriggerMode.HOLD_TO_TALK) "Kéo vào đây để hủy" else "Chạm để hủy",
-                            color = trashContentColor,
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
+                        val trashBg by animateColorAsState(
+                            targetValue = if (isHoveringCancel) palette.micActive else palette.errorBg,
+                            label = "trashCancelBg"
                         )
+                        val trashContentColor by animateColorAsState(
+                            targetValue = if (isHoveringCancel) Color.White else palette.errorText,
+                            label = "trashCancelContent"
+                        )
+                        Surface(
+                            color = trashBg,
+                            shape = CircleShape,
+                            shadowElevation = 6.dp,
+                            border = BorderStroke(
+                                width = if (isHoveringCancel) 2.dp else 1.dp,
+                                color = if (isHoveringCancel) Color.White else palette.micActive.copy(alpha = 0.5f)
+                            ),
+                            modifier = Modifier
+                                .scale(trashScale)
+                                .onGloballyPositioned { coords ->
+                                    trashBoundsInWindow = coords.boundsInWindow()
+                                }
+                                .then(
+                                    if (triggerMode == MicTriggerMode.TAP_TO_TOGGLE) {
+                                        Modifier.clickable { currentCancelRecord() }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.DeleteOutline,
+                                    contentDescription = "Hủy thu",
+                                    tint = trashContentColor,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                                Text(
+                                    text = if (isHoveringCancel) "Thả hủy" else "Hủy",
+                                    color = trashContentColor,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
+                    }
+
+                    val saveZone: @Composable () -> Unit = {
+                        val saveScale by animateFloatAsState(
+                            targetValue = if (isHoveringSaveNext || justSavedSplit) 1.08f else 1.0f,
+                            label = "saveNextScale"
+                        )
+                        val saveBg by animateColorAsState(
+                            targetValue = if (isHoveringSaveNext || justSavedSplit) palette.primary else palette.primarySoft,
+                            label = "saveNextBg"
+                        )
+                        val saveContentColor by animateColorAsState(
+                            targetValue = if (isHoveringSaveNext || justSavedSplit) Color.White else palette.primary,
+                            label = "saveNextContent"
+                        )
+                        Surface(
+                            color = saveBg,
+                            shape = CircleShape,
+                            shadowElevation = 6.dp,
+                            border = BorderStroke(
+                                width = if (isHoveringSaveNext) 2.dp else 1.dp,
+                                color = if (isHoveringSaveNext) Color.White else palette.primary.copy(alpha = 0.6f)
+                            ),
+                            modifier = Modifier
+                                .scale(saveScale)
+                                .onGloballyPositioned { coords ->
+                                    saveBoundsInWindow = coords.boundsInWindow()
+                                }
+                                .clickable {
+                                    haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                    currentMarkNextPatient()
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.PlaylistAdd,
+                                    contentDescription = "Lưu tên & đọc tiếp",
+                                    tint = saveContentColor,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                                Text(
+                                    text = if (batchSplitCount > 0) "Lưu tên ($batchSplitCount)" else "Lưu tên",
+                                    color = saveContentColor,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 13.sp
+                                )
+                            }
+                        }
+                    }
+
+                    if (swapActionZones) {
+                        saveZone()
+                        cancelZone()
+                    } else {
+                        cancelZone()
+                        saveZone()
                     }
                 }
             }

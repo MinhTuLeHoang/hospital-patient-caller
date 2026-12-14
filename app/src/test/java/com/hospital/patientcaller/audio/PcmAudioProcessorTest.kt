@@ -19,6 +19,20 @@ class PcmAudioProcessorTest {
     }
 
     @Test
+    fun `normalizeRmsInPlace boosts quiet speech body even with high consonant spikes`() {
+        val buf = ShortArray(2400) { i ->
+            if (i % 500 == 0) 24000 else 1200 // High crest factor like mic speech
+        }
+        val beforeDb = PcmAudioProcessor.computeRmsDb(buf, 0, buf.size)
+        PcmAudioProcessor.normalizeRmsInPlace(buf, 0, buf.size, targetRmsDb = -12.5f)
+        val afterDb = PcmAudioProcessor.computeRmsDb(buf, 0, buf.size)
+        val peak = PcmAudioProcessor.computePeak(buf, 0, buf.size)
+
+        assertTrue("RMS should rise significantly ($beforeDb -> $afterDb)", afterDb - beforeDb > 6f)
+        assertTrue("Peak ($peak) must stay <= 0.95 without clipping", peak <= 0.955f)
+    }
+
+    @Test
     fun `findTrimBounds trims leading and trailing silence`() {
         val sampleRate = 24000
         val buf = ShortArray(sampleRate) // 1 second

@@ -539,6 +539,13 @@ fun SettingsScreen(
                 }
 
                 SwitchSetting(
+                    title = "Đổi vị trí: Lưu tên bên trái, Hủy bên phải",
+                    help = SettingHelpCatalog.swapRecordActionZones,
+                    checked = draft.swapRecordActionZones,
+                    onCheckedChange = { draft = draft.copy(swapRecordActionZones = it) }
+                )
+
+                SwitchSetting(
                     title = "Giữ nền (chạy ngầm ổn định khi tắt màn hình)",
                     help = SettingHelpCatalog.keepBackgroundService,
                     checked = draft.keepBackgroundService,
