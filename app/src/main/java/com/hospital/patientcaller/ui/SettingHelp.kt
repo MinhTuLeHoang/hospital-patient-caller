@@ -295,6 +295,12 @@ object SettingHelpCatalog {
         effectGuide = "• Nhấn giữ: Giữ ngón tay để nói, buông tay để phát.\n• Chạm bật / tắt: Chạm 1 lần để bắt đầu thu, chạm lần nữa để dừng.",
         defaultValue = "Nhấn giữ để nói"
     )
+    val swapRecordActionZones = SettingHelpInfo(
+        title = "Đổi vị trí nút Lưu tên / Hủy",
+        whatIsIt = "Đổi chỗ 2 vùng nổi phía trên nút thu âm (thuận tay trái hoặc tay phải).",
+        effectGuide = "• Tắt: Hủy ở bên trái — Lưu tên ở bên phải.\n• Bật: Lưu tên ở bên trái — Hủy ở bên phải.",
+        defaultValue = "Tắt (Hủy trái, Lưu tên phải)"
+    )
     val keepBackgroundService = SettingHelpInfo(
         title = "Giữ nền (Chạy ngầm ổn định)",
         whatIsIt = "Chạy dịch vụ nền giúp Bluetooth và hàng đợi phát không bị hệ điều hành Android ngắt khi tắt màn hình.",

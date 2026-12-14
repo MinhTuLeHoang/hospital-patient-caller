@@ -72,6 +72,8 @@ class MainActivity : ComponentActivity() {
                 val queuedIds by app.hybridAnnouncerEngine.queuedIds.collectAsState()
                 val isTranscribing by app.hybridAnnouncerEngine.isTranscribing.collectAsState()
                 val pendingPreview by app.hybridAnnouncerEngine.pendingPreview.collectAsState()
+                val pendingBatchPreview by app.hybridAnnouncerEngine.pendingBatchPreview.collectAsState()
+                val batchSplitCount by app.hybridAnnouncerEngine.batchSplitCount.collectAsState()
                 val announcerRms by app.hybridAnnouncerEngine.micRmsNormalized.collectAsState()
                 val announcerStatus by app.hybridAnnouncerEngine.statusMessage.collectAsState()
 
@@ -233,6 +235,8 @@ class MainActivity : ComponentActivity() {
                                 activePlayingId = activePlayingId,
                                 queuedIds = queuedIds,
                                 pendingPreview = pendingPreview,
+                                pendingBatchPreview = pendingBatchPreview,
+                                batchSplitCount = batchSplitCount,
                                 micRmsNormalized = combinedRms,
                                 statusMessage = combinedStatus,
                                 history = history,
@@ -244,6 +248,15 @@ class MainActivity : ComponentActivity() {
                                 },
                                 onPauseAiPreviewCountdown = {
                                     app.hybridAnnouncerEngine.pausePreviewCountdown()
+                                },
+                                onApproveBatchPreview = { items ->
+                                    app.hybridAnnouncerEngine.approveBatchPreview(items)
+                                },
+                                onCancelBatchPreview = {
+                                    app.hybridAnnouncerEngine.cancelBatchPreview()
+                                },
+                                onMarkNextPatient = {
+                                    app.hybridAnnouncerEngine.markBatchPatientSplit()
                                 },
                                 onSelectBluetoothDevice = { address ->
                                     scope.launch {
